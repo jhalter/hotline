@@ -1,6 +1,5 @@
 Name: Halcyon's Test Server
 Description: Experimental Hotline server
-BannerID: 1
 FileRoot: conFiles/
 EnableTrackerRegistration: false
 Trackers: 
