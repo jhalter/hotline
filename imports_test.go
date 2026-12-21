@@ -11,7 +11,7 @@ import (
 )
 
 // TestProtocolImports keeps the hotline package light, so programs that import it pull in only
-// the standard library and golang.org/x/text: non-test files may import nothing else.
+// the standard library: non-test files may import nothing else.
 func TestProtocolImports(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -30,8 +30,8 @@ func TestProtocolImports(t *testing.T) {
 			path, _ := strconv.Unquote(spec.Path.Value)
 			first, _, _ := strings.Cut(path, "/")
 			stdlib := !strings.Contains(first, ".")
-			if !stdlib && path != "golang.org/x/text" && !strings.HasPrefix(path, "golang.org/x/text/") {
-				t.Errorf("%s imports %q; the hotline package may import only the standard library and golang.org/x/text", name, path)
+			if !stdlib {
+				t.Errorf("%s imports %q; the hotline package may import only the standard library", name, path)
 			}
 		}
 	}

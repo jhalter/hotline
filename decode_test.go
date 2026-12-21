@@ -14,10 +14,14 @@ func TestClientIDFromBytes(t *testing.T) {
 		want   ClientID
 		wantOk bool
 	}{
-		{name: "valid 2 bytes", b: []byte{0x00, 0x05}, want: ClientID{0x00, 0x05}, wantOk: true},
+		{name: "valid 2 bytes", b: []byte{0x00, 0x05}, want: ClientID(5), wantOk: true},
+		{name: "valid 4 bytes", b: []byte{0x00, 0x00, 0x00, 0x05}, want: ClientID(5), wantOk: true},
+		{name: "4 bytes, the largest ID", b: []byte{0x00, 0x00, 0xff, 0xff}, want: ClientID(0xffff), wantOk: true},
+		{name: "4 bytes, too large for an ID", b: []byte{0x00, 0x01, 0x00, 0x05}, wantOk: false},
 		{name: "nil", b: nil, wantOk: false},
 		{name: "too short", b: []byte{0x01}, wantOk: false},
-		{name: "too long", b: []byte{0x01, 0x02, 0x03}, wantOk: false},
+		{name: "3 bytes", b: []byte{0x01, 0x02, 0x03}, wantOk: false},
+		{name: "too long", b: []byte{0x01, 0x02, 0x03, 0x04, 0x05}, wantOk: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -37,9 +41,11 @@ func TestChatIDFromBytes(t *testing.T) {
 		want   ChatID
 		wantOk bool
 	}{
-		{name: "valid 4 bytes", b: []byte{0x00, 0x00, 0x00, 0x09}, want: ChatID{0x00, 0x00, 0x00, 0x09}, wantOk: true},
+		{name: "valid 4 bytes", b: []byte{0x00, 0x00, 0x00, 0x09}, want: ChatID(9), wantOk: true},
+		{name: "valid 2 bytes", b: []byte{0x00, 0x09}, want: ChatID(9), wantOk: true},
 		{name: "nil", b: nil, wantOk: false},
-		{name: "too short", b: []byte{0x01, 0x02, 0x03}, wantOk: false},
+		{name: "1 byte", b: []byte{0x01}, wantOk: false},
+		{name: "3 bytes", b: []byte{0x01, 0x02, 0x03}, wantOk: false},
 		{name: "too long", b: []byte{0x01, 0x02, 0x03, 0x04, 0x05}, wantOk: false},
 	}
 	for _, tt := range tests {
@@ -61,7 +67,7 @@ func TestFileResumeData_UnmarshalBinary(t *testing.T) {
 	t.Run("valid single-fork buffer parses", func(t *testing.T) {
 		var frd FileResumeData
 		require.NoError(t, frd.UnmarshalBinary(valid))
-		assert.Len(t, frd.ForkInfoList, 1)
+		assert.Len(t, frd.Forks, 1)
 	})
 
 	t.Run("buffer shorter than header returns error, no panic", func(t *testing.T) {
@@ -80,6 +86,6 @@ func TestFileResumeData_UnmarshalBinary(t *testing.T) {
 		b := make([]byte, resumeDataHeaderLen)
 		var frd FileResumeData
 		require.NoError(t, frd.UnmarshalBinary(b))
-		assert.Empty(t, frd.ForkInfoList)
+		assert.Empty(t, frd.Forks)
 	})
 }

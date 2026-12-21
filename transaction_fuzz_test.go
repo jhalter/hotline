@@ -91,24 +91,24 @@ func TestTransaction_RoundTrip(t *testing.T) {
 			name: "no fields",
 			tran: Transaction{
 				Type: TranKeepAlive,
-				ID:   [4]byte{0, 0, 0, 1},
+				ID:   1,
 			},
 		},
 		{
 			name: "single field",
 			tran: Transaction{
 				Type:   TranChatSend,
-				ID:     [4]byte{0, 0, 0, 2},
+				ID:     2,
 				Fields: []Field{NewField(FieldData, []byte("hello world"))},
 			},
 		},
 		{
 			name: "multiple fields including empty data",
 			tran: Transaction{
-				IsReply:   1,
-				ErrorCode: [4]byte{0, 0, 0, 1},
+				IsReply:   true,
+				ErrorCode: 1,
 				Type:      TranLogin,
-				ID:        [4]byte{0, 0, 0, 3},
+				ID:        3,
 				Fields: []Field{
 					NewField(FieldUserLogin, []byte("guest")),
 					NewField(FieldUserPassword, []byte{}),
@@ -126,7 +126,6 @@ func TestTransaction_RoundTrip(t *testing.T) {
 			var decoded Transaction
 			require.NoError(t, decoded.UnmarshalBinary(encoded))
 
-			assert.Equal(t, tt.tran.Flags, decoded.Flags)
 			assert.Equal(t, tt.tran.IsReply, decoded.IsReply)
 			assert.Equal(t, tt.tran.Type, decoded.Type)
 			assert.Equal(t, tt.tran.ID, decoded.ID)

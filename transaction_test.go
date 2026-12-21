@@ -199,8 +199,8 @@ func Test_transactionScanner(t *testing.T) {
 
 func TestTransaction_MarshalBinary(t *testing.T) {
 	tran := Transaction{
-		IsReply: 0x01,
-		ID:      [4]byte{0x9a, 0xcb, 0x04, 0x42},
+		IsReply: true,
+		ID:      2596996162,
 		Fields: []Field{
 			NewField(FieldData, []byte("TEST")),
 		},
@@ -256,22 +256,11 @@ func TestTransaction_UnmarshalBinary(t1 *testing.T) {
 			}},
 			wantErr: assert.NoError,
 			wantTransaction: Transaction{
-				Flags:      0,
-				IsReply:    0,
-				Type:       TranChatSend,
-				ID:         [4]byte{0, 0, 0x15, 0x72},
-				ErrorCode:  [4]byte{},
-				TotalSize:  [4]byte{0, 0, 0, 9},
-				DataSize:   [4]byte{0, 0, 0, 9},
-				ParamCount: [2]byte{0, 1},
+				Type: TranChatSend,
+				ID:   5490,
 				Fields: []Field{
-					{
-						Type:      FieldData,
-						FieldSize: [2]byte{0, 3},
-						Data:      []byte("hai"),
-					},
+					{Type: FieldData, Data: []byte("hai")},
 				},
-				ClientID: [2]byte{},
 			},
 		},
 	}
@@ -292,7 +281,7 @@ func TestTransaction_UnmarshalBinaryLargestField(t *testing.T) {
 	// A field's data can be up to 65535 bytes, so the field itself is just over 64 KiB.
 	for _, n := range []int{65532, 65533, 65535} {
 		data := bytes.Repeat([]byte{'x'}, n)
-		b, err := NewTransaction(TranChatMsg, [2]byte{}, NewField(FieldData, data), NewField(FieldUserName, []byte("a"))).MarshalBinary()
+		b, err := NewTransaction(TranChatMsg, NewField(FieldData, data), NewField(FieldUserName, []byte("a"))).MarshalBinary()
 		require.NoError(t, err)
 
 		var got Transaction
@@ -304,9 +293,9 @@ func TestTransaction_UnmarshalBinaryLargestField(t *testing.T) {
 }
 
 func TestTransaction_UnmarshalBinaryReplacesFields(t *testing.T) {
-	first, err := NewTransaction(TranChatMsg, [2]byte{}, NewField(FieldData, []byte("one")), NewField(FieldUserName, []byte("x"))).MarshalBinary()
+	first, err := NewTransaction(TranChatMsg, NewField(FieldData, []byte("one")), NewField(FieldUserName, []byte("x"))).MarshalBinary()
 	require.NoError(t, err)
-	second, err := NewTransaction(TranChatMsg, [2]byte{}, NewField(FieldData, []byte("two"))).MarshalBinary()
+	second, err := NewTransaction(TranChatMsg, NewField(FieldData, []byte("two"))).MarshalBinary()
 	require.NoError(t, err)
 
 	var tran Transaction
@@ -317,10 +306,27 @@ func TestTransaction_UnmarshalBinaryReplacesFields(t *testing.T) {
 }
 
 func TestTransaction_UnmarshalBinaryFieldCountTooHigh(t *testing.T) {
-	b, err := NewTransaction(TranChatMsg, [2]byte{}, NewField(FieldData, []byte("one"))).MarshalBinary()
+	b, err := NewTransaction(TranChatMsg, NewField(FieldData, []byte("one"))).MarshalBinary()
 	require.NoError(t, err)
 	b[21] = 2 // declare a second field that is not there
 
 	var tran Transaction
 	assert.Error(t, tran.UnmarshalBinary(b))
+}
+
+// MarshalBinary refuses a transaction whose fields add up to more than ReadTransaction reads,
+// without allocating it.
+func TestTransaction_MarshalBinaryRefusesAnOversizedBody(t *testing.T) {
+	field := NewField(FieldData, make([]byte, 65535))
+	fields := make([]Field, MaxTransactionSize/(65535+4)+1) // just over the limit
+	for i := range fields {
+		fields[i] = field
+	}
+	_, err := Transaction{Type: TranGetFileNameList, IsReply: true, Fields: fields}.MarshalBinary()
+	require.ErrorContains(t, err, "exceeds")
+
+	b, err := Transaction{Type: TranGetFileNameList, IsReply: true, Fields: fields[:len(fields)-1]}.MarshalBinary()
+	require.NoError(t, err, "a body within the limit is encoded")
+	_, err = ReadTransaction(bytes.NewReader(b))
+	require.NoError(t, err, "and read back")
 }

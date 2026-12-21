@@ -8,8 +8,8 @@ import (
 
 func TestFileNameWithInfo_MarshalBinary(t *testing.T) {
 	type fields struct {
-		fileNameWithInfoHeader FileNameWithInfoHeader
-		name                   []byte
+		header FileNameWithInfo
+		name   []byte
 	}
 	tests := []struct {
 		name     string
@@ -20,13 +20,11 @@ func TestFileNameWithInfo_MarshalBinary(t *testing.T) {
 		{
 			name: "returns expected bytes",
 			fields: fields{
-				fileNameWithInfoHeader: FileNameWithInfoHeader{
-					Type:       [4]byte{0x54, 0x45, 0x58, 0x54}, // TEXT
-					Creator:    [4]byte{0x54, 0x54, 0x58, 0x54}, // TTXT
-					FileSize:   [4]byte{0x00, 0x43, 0x16, 0xd3}, // File Size
-					RSVD:       [4]byte{0, 0, 0, 0},
-					NameScript: [2]byte{0, 0},
-					NameSize:   [2]byte{0x00, 0x03},
+				header: FileNameWithInfo{
+					Type:       "TEXT",     // TEXT
+					Creator:    "TTXT",     // TTXT
+					Size:       0x004316d3, // File Size
+					NameScript: 0,
 				},
 				name: []byte("foo"),
 			},
@@ -44,10 +42,8 @@ func TestFileNameWithInfo_MarshalBinary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := &FileNameWithInfo{
-				FileNameWithInfoHeader: tt.fields.fileNameWithInfoHeader,
-				Name:                   tt.fields.name,
-			}
+			f := tt.fields.header
+			f.Name = tt.fields.name
 			gotData, err := f.MarshalBinary()
 			if (err != nil) != tt.wantErr {
 				t.Errorf("MarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
@@ -62,8 +58,8 @@ func TestFileNameWithInfo_MarshalBinary(t *testing.T) {
 
 func TestFileNameWithInfo_UnmarshalBinary(t *testing.T) {
 	type fields struct {
-		fileNameWithInfoHeader FileNameWithInfoHeader
-		name                   []byte
+		header FileNameWithInfo
+		name   []byte
 	}
 	type args struct {
 		data []byte
@@ -89,29 +85,22 @@ func TestFileNameWithInfo_UnmarshalBinary(t *testing.T) {
 				},
 			},
 			want: &FileNameWithInfo{
-				FileNameWithInfoHeader: FileNameWithInfoHeader{
-					Type:       [4]byte{0x54, 0x45, 0x58, 0x54}, // TEXT
-					Creator:    [4]byte{0x54, 0x54, 0x58, 0x54}, // TTXT
-					FileSize:   [4]byte{0x00, 0x43, 0x16, 0xd3}, // File Size
-					RSVD:       [4]byte{0, 0, 0, 0},
-					NameScript: [2]byte{0, 0},
-					NameSize:   [2]byte{0x00, 0x0e},
-				},
-				Name: []byte("Audion.app.zip"),
+				Type:    "TEXT",     // TEXT
+				Creator: "TTXT",     // TTXT
+				Size:    0x004316d3, // File Size
+				Name:    []byte("Audion.app.zip"),
 			},
 			wantErr: false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := &FileNameWithInfo{
-				FileNameWithInfoHeader: tt.fields.fileNameWithInfoHeader,
-				Name:                   tt.fields.name,
-			}
+			f := tt.fields.header
+			f.Name = tt.fields.name
 			if err := f.UnmarshalBinary(tt.args.data); (err != nil) != tt.wantErr {
 				t.Errorf("Write() error = %v, wantErr %v", err, tt.wantErr)
 			}
-			if !assert.Equal(t, tt.want, f) {
+			if !assert.Equal(t, tt.want, &f) {
 				t.Errorf("Read() got = %v, want %v", f, tt.want)
 			}
 		})

@@ -13,12 +13,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/jhalter/go-hotline"
-	textencoding "golang.org/x/text/encoding"
+	"github.com/jhalter/hotline"
 )
 
 // IncompleteSuffix marks a partially uploaded file. ReceiveFolderUpload asks the client to
@@ -70,7 +70,7 @@ func ServeFolderDownload(rw io.ReadWriter, root string) error {
 	}
 
 	return walkFolder(root, func(fullPath, relPath string, d fs.DirEntry) error {
-		header := hotline.NewFileHeader(relPath, d.IsDir())
+		header := hotline.FileHeader{Path: hotline.NewFilePath(strings.Split(relPath, "/")...), IsFolder: d.IsDir()}
 		if err := writeBinary(rw, header); err != nil {
 			return fmt.Errorf("send item header %q: %w", relPath, err)
 		}
@@ -79,18 +79,18 @@ func ServeFolderDownload(rw io.ReadWriter, root string) error {
 		}
 
 		var offset int64
-		switch binary.BigEndian.Uint16(action) {
-		case hotline.DlFldrActionNextFile:
+		switch hotline.FolderAction(binary.BigEndian.Uint16(action)) {
+		case hotline.FolderActionNextFile:
 			return nil
-		case hotline.DlFldrActionResumeFile:
+		case hotline.FolderActionResumeFile:
 			var resume hotline.FileResumeData
 			if err := readSized(rw, resume.UnmarshalBinary); err != nil {
 				return fmt.Errorf("read resume data for %q: %w", relPath, err)
 			}
-			if len(resume.ForkInfoList) > 0 {
-				offset = int64(binary.BigEndian.Uint32(resume.ForkInfoList[0].DataSize[:]))
+			if len(resume.Forks) > 0 {
+				offset = int64(resume.Forks[0].Offset)
 			}
-		case hotline.DlFldrActionSendFile:
+		case hotline.FolderActionSendFile:
 		default:
 			return fmt.Errorf("unexpected action %v for %q", action, relPath)
 		}
@@ -129,36 +129,37 @@ func sendFile(w io.Writer, fullPath, name string, offset int64) error {
 		return err
 	}
 
-	ffo := FileObject(name, info, info.Size()-offset)
-	if _, err := w.Write(ffo.TransferSize(0)); err != nil {
+	ffo, err := FileObject(name, info, info.Size()-offset)
+	if err != nil {
+		return err
+	}
+	size, err := ffo.TransferSize()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(binary.BigEndian.AppendUint32(nil, size)); err != nil {
 		return err
 	}
 	if err := writeBinary(w, ffo); err != nil {
 		return err
 	}
-	_, err = io.Copy(w, f)
+	_, err = io.CopyN(w, f, int64(ffo.FlatFileDataForkHeader.DataSize)) // as announced, even if the file grew
 	return err
 }
 
 // FileObject returns the flattened file object for a plain file with dataSize bytes of data
-// to send, typed from its name's extension.
-func FileObject(name string, info fs.FileInfo, dataSize int64) *hotline.FlattenedFileObject {
+// to send, typed from its name's extension. It returns an error if dataSize is negative or does
+// not fit in the 32 bits a fork's size takes.
+func FileObject(name string, info fs.FileInfo, dataSize int64) (*hotline.FlattenedFileObject, error) {
+	if dataSize < 0 || dataSize > math.MaxUint32 {
+		return nil, fmt.Errorf("data fork of %d bytes cannot be sent: a fork's size is 32 bits", dataSize)
+	}
 	ft := hotline.FileTypeFromFilename(name)
-	ffo := &hotline.FlattenedFileObject{
-		FlatFileHeader: hotline.FlatFileHeader{
-			Format:    hotline.FormatFILP,
-			Version:   [2]byte{0, 1},
-			ForkCount: [2]byte{0, 2},
-		},
-		FlatFileInformationFork: hotline.NewFlatFileInformationFork(name, hotline.NewTime(info.ModTime()), ft.TypeCode, ft.CreatorCode),
-	}
-	ffo.FlatFileInformationForkHeader = hotline.FlatFileForkHeader{
-		ForkType: hotline.ForkTypeINFO,
-		DataSize: ffo.FlatFileInformationFork.Size(),
-	}
-	ffo.FlatFileDataForkHeader = hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeDATA}
-	binary.BigEndian.PutUint32(ffo.FlatFileDataForkHeader.DataSize[:], uint32(dataSize))
-	return ffo
+	return &hotline.FlattenedFileObject{
+		ForkCount:               2,
+		FlatFileInformationFork: hotline.NewFlatFileInformationFork(name, hotline.NewFileTime(info.ModTime()), ft),
+		FlatFileDataForkHeader:  hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeDATA, DataSize: uint32(dataSize)},
+	}, nil
 }
 
 // ReceiveFolderUpload receives itemCount items from a client into the folder at root, as a
@@ -169,37 +170,28 @@ func ReceiveFolderUpload(rw io.ReadWriter, root string, itemCount int) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
-	if err := writeAction(rw, hotline.DlFldrActionNextFile); err != nil {
+	if err := writeAction(rw, hotline.FolderActionNextFile); err != nil {
 		return err
 	}
 
 	for i := range itemCount {
-		var head [6]byte // payload size, folder flag, path item count
-		if _, err := io.ReadFull(rw, head[:]); err != nil {
+		header, err := readFileHeader(rw)
+		if err != nil {
 			return fmt.Errorf("read header of item %d: %w", i+1, err)
 		}
-		size := binary.BigEndian.Uint16(head[0:2])
-		if size < 4 {
-			return fmt.Errorf("item %d header size %d is too small", i+1, size)
+		if header.Path.Len() == 0 {
+			return fmt.Errorf("item %d has an empty path", i+1)
 		}
-		encodedPath := make([]byte, 2+int(size)-4)
-		copy(encodedPath, head[4:6])
-		if _, err := io.ReadFull(rw, encodedPath[2:]); err != nil {
-			return fmt.Errorf("read path of item %d: %w", i+1, err)
-		}
-		itemPath, err := hotline.ReadPath(root, encodedPath, nil, textencoding.Nop.NewDecoder())
+		itemPath, err := localPath(root, header.Path)
 		if err != nil {
 			return fmt.Errorf("item %d: %w", i+1, err)
 		}
-		if filepath.Clean(itemPath) == filepath.Clean(root) {
-			return fmt.Errorf("item %d has an empty path", i+1)
-		}
 
-		if head[3] == 1 { // folder
+		if header.IsFolder {
 			if err := os.MkdirAll(itemPath, 0o755); err != nil {
 				return err
 			}
-			if err := writeAction(rw, hotline.DlFldrActionNextFile); err != nil {
+			if err := writeAction(rw, hotline.FolderActionNextFile); err != nil {
 				return err
 			}
 			continue
@@ -216,18 +208,22 @@ func ReceiveFolderUpload(rw io.ReadWriter, root string, itemCount int) error {
 // receives it.
 func receiveFile(rw io.ReadWriter, itemPath string) error {
 	if _, err := os.Stat(itemPath); err == nil {
-		return writeAction(rw, hotline.DlFldrActionNextFile)
+		return writeAction(rw, hotline.FolderActionNextFile)
 	}
 
 	incomplete := itemPath + IncompleteSuffix
 	partial, err := os.Stat(incomplete)
 	switch {
 	case err == nil:
-		if err := writeAction(rw, hotline.DlFldrActionResumeFile); err != nil {
+		if partial.Size() > math.MaxUint32 {
+			return fmt.Errorf("partial file %s of %d bytes is too large to resume", incomplete, partial.Size())
+		}
+		if err := writeAction(rw, hotline.FolderActionResumeFile); err != nil {
 			return err
 		}
-		offset := binary.BigEndian.AppendUint32(nil, uint32(partial.Size()))
-		resume, err := hotline.NewFileResumeData([]hotline.ForkInfoList{*hotline.NewForkInfoList(offset)}).BinaryMarshal()
+		resume, err := hotline.FileResumeData{
+			Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: uint32(partial.Size())}},
+		}.MarshalBinary()
 		if err != nil {
 			return err
 		}
@@ -235,7 +231,7 @@ func receiveFile(rw io.ReadWriter, itemPath string) error {
 			return err
 		}
 	case errors.Is(err, fs.ErrNotExist):
-		if err := writeAction(rw, hotline.DlFldrActionSendFile); err != nil {
+		if err := writeAction(rw, hotline.FolderActionSendFile); err != nil {
 			return err
 		}
 	default:
@@ -250,14 +246,47 @@ func receiveFile(rw io.ReadWriter, itemPath string) error {
 	if err != nil {
 		return err
 	}
-	receiveErr := hotline.ReceiveFile(rw, f, io.Discard, io.Discard, io.Discard)
+	receiveErr := hotline.ReceiveFile(rw, hotline.ForkWriters{Data: f})
 	if err := errors.Join(receiveErr, f.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(incomplete, itemPath); err != nil {
 		return err
 	}
-	return writeAction(rw, hotline.DlFldrActionNextFile)
+	return writeAction(rw, hotline.FolderActionNextFile)
+}
+
+// readFileHeader reads a folder item header: its 2-byte size, then the rest of it.
+func readFileHeader(r io.Reader) (hotline.FileHeader, error) {
+	var size [2]byte
+	if _, err := io.ReadFull(r, size[:]); err != nil {
+		return hotline.FileHeader{}, err
+	}
+	b := make([]byte, 2+int(binary.BigEndian.Uint16(size[:])))
+	copy(b, size[:])
+	if _, err := io.ReadFull(r, b[2:]); err != nil {
+		return hotline.FileHeader{}, err
+	}
+	var h hotline.FileHeader
+	err := h.UnmarshalBinary(b)
+	return h, err
+}
+
+// errInvalidPath reports a path item that does not name a single entry inside its parent.
+var errInvalidPath = errors.New("invalid path item")
+
+// localPath returns where the item at p goes under root. Each name in p must name a single entry
+// inside its parent: it may not be empty, "." or "..", or contain a path separator or NUL.
+func localPath(root string, p hotline.FilePath) (string, error) {
+	elems := []string{root}
+	for _, item := range p.Items {
+		name := string(item.Name)
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+			return "", fmt.Errorf("%w: %q", errInvalidPath, name)
+		}
+		elems = append(elems, name)
+	}
+	return filepath.Join(elems...), nil
 }
 
 // writeBinary encodes m and writes it to w.
@@ -270,8 +299,8 @@ func writeBinary(w io.Writer, m encoding.BinaryMarshaler) error {
 	return err
 }
 
-func writeAction(w io.Writer, action uint16) error {
-	_, err := w.Write(binary.BigEndian.AppendUint16(nil, action))
+func writeAction(w io.Writer, action hotline.FolderAction) error {
+	_, err := w.Write(action.Bytes())
 	return err
 }
 

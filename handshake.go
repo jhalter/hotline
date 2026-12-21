@@ -64,10 +64,13 @@ var (
 
 const handshakeSize = 12
 
+// ErrInvalidHandshake is returned by AcceptHandshake when the client's handshake does not name the
+// protocol TRTP and the sub-protocol HOTL.
 var ErrInvalidHandshake = errors.New("invalid protocol or sub-protocol in handshake")
 
-// PerformHandshake performs the server side of the session handshake.
-func PerformHandshake(rw io.ReadWriter) error {
+// AcceptHandshake performs the server side of the session handshake: it reads the client's
+// handshake from rw and replies to it. A client sends ClientHandshake and expects ServerHandshake.
+func AcceptHandshake(rw io.ReadWriter) error {
 	var h handshake
 
 	// Read the whole handshake before decoding it. TCP may split it across reads;

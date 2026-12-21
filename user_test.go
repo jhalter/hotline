@@ -29,16 +29,10 @@ func TestReadUser(t *testing.T) {
 				},
 			},
 			want: &User{
-				ID: [2]byte{
-					0x00, 0x01,
-				},
-				Icon: []byte{
-					0x07, 0xd0,
-				},
-				Flags: []byte{
-					0x00, 0x01,
-				},
-				Name: "aaa",
+				ID:    1,
+				Icon:  0x07d0,
+				Flags: 1,
+				Name:  "aaa",
 			},
 			wantErr: false,
 		},
@@ -58,7 +52,7 @@ func TestReadUser(t *testing.T) {
 	}
 }
 
-func TestNegatedUserString(t *testing.T) {
+func TestObfuscate(t *testing.T) {
 	type args struct {
 		encodedString []byte
 	}
@@ -84,20 +78,9 @@ func TestNegatedUserString(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := EncodeString(tt.args.encodedString); !bytes.Equal(got, tt.want) {
+			if got := Obfuscate(tt.args.encodedString); !bytes.Equal(got, tt.want) {
 				t.Errorf("NegatedUserString() = %x, want %x", got, tt.want)
 			}
 		})
-	}
-}
-
-// A user list entry always encodes the icon and flags in 2 bytes each.
-func TestUserReadFixesIconAndFlagsWidth(t *testing.T) {
-	for _, icon := range [][]byte{nil, {1}, {0, 0, 0, 9}, {0, 0x80, 0, 2, 0, 5, 'A', 'd', 'm', 'i', 'n'}} {
-		u := User{ID: [2]byte{0, 1}, Icon: icon, Flags: []byte{0, 0}, Name: "bob"}
-		b, err := u.MarshalBinary()
-		assert.NoError(t, err)
-		assert.Len(t, b, 8+len("bob"), "icon %v", icon)
-		assert.Equal(t, "bob", string(b[8:]))
 	}
 }

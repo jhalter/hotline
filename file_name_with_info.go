@@ -4,55 +4,56 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"slices"
+	"math"
 )
 
+// FileNameWithInfo is an entry in a file list.
 type FileNameWithInfo struct {
-	FileNameWithInfoHeader
-	Name []byte // File Name
-
+	Type       FourCC // File type code: "fldr" for a folder
+	Creator    FourCC // File creator code
+	Size       uint32 // File size in bytes. For a folder, the number of items in it.
+	NameScript uint16 // Script of the name: 0 for Roman
+	Name       []byte
 }
 
-// FileNameWithInfoHeader contains the fixed length fields of FileNameWithInfo
-type FileNameWithInfoHeader struct {
-	Type       [4]byte // File type code
-	Creator    [4]byte // File creator code
-	FileSize   [4]byte // File Size in bytes
-	RSVD       [4]byte
-	NameScript [2]byte // ??
-	NameSize   [2]byte // Length of Name field
-}
+// fileNameWithInfoHeaderLen is the length of the fixed fields before the name: type, creator,
+// size, 4 reserved bytes, name script and name length.
+const fileNameWithInfoHeaderLen = 20
 
-func (f *FileNameWithInfoHeader) nameLen() int {
-	return int(binary.BigEndian.Uint16(f.NameSize[:]))
-}
-
-// MarshalBinary encodes the file list entry.
+// MarshalBinary encodes the file list entry. It returns an error if the name is longer than 65535
+// bytes, or a code is not four bytes.
 func (f FileNameWithInfo) MarshalBinary() ([]byte, error) {
-	buf := slices.Concat(
-		f.Type[:],
-		f.Creator[:],
-		f.FileSize[:],
-		f.RSVD[:],
-		f.NameScript[:],
-		f.NameSize[:],
-		f.Name,
-	)
-
-	return buf, nil
+	if len(f.Name) > math.MaxUint16 {
+		return nil, fmt.Errorf("file name of %d bytes exceeds the %d byte limit", len(f.Name), math.MaxUint16)
+	}
+	buf, err := appendFourCC(make([]byte, 0, fileNameWithInfoHeaderLen+len(f.Name)), "file type", f.Type)
+	if err != nil {
+		return nil, err
+	}
+	if buf, err = appendFourCC(buf, "file creator", f.Creator); err != nil {
+		return nil, err
+	}
+	buf = binary.BigEndian.AppendUint32(buf, f.Size)
+	buf = append(buf, 0, 0, 0, 0) // reserved
+	buf = binary.BigEndian.AppendUint16(buf, f.NameScript)
+	buf = binary.BigEndian.AppendUint16(buf, uint16(len(f.Name)))
+	return append(buf, f.Name...), nil
 }
 
 // UnmarshalBinary decodes a file list entry.
 func (f *FileNameWithInfo) UnmarshalBinary(p []byte) error {
-	err := binary.Read(bytes.NewReader(p), binary.BigEndian, &f.FileNameWithInfoHeader)
-	if err != nil {
-		return err
+	if len(p) < fileNameWithInfoHeaderLen {
+		return fmt.Errorf("file list entry too short: %d bytes", len(p))
 	}
-	headerLen := binary.Size(f.FileNameWithInfoHeader)
-	if len(p) < headerLen+f.nameLen() {
-		return fmt.Errorf("file name overruns entry: need %d bytes, have %d", headerLen+f.nameLen(), len(p))
+	nameLen := int(binary.BigEndian.Uint16(p[18:20]))
+	if len(p) < fileNameWithInfoHeaderLen+nameLen {
+		return fmt.Errorf("file name overruns entry: need %d bytes, have %d", fileNameWithInfoHeaderLen+nameLen, len(p))
 	}
-	f.Name = bytes.Clone(p[headerLen : headerLen+f.nameLen()])
+	f.Type = fourCC(p[0:4])
+	f.Creator = fourCC(p[4:8])
+	f.Size = binary.BigEndian.Uint32(p[8:12])
+	f.NameScript = binary.BigEndian.Uint16(p[16:18])
+	f.Name = bytes.Clone(p[fileNameWithInfoHeaderLen : fileNameWithInfoHeaderLen+nameLen])
 
 	return nil
 }

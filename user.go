@@ -1,66 +1,94 @@
 package hotline
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
-	"math/big"
-	"slices"
+	"math"
 )
 
 // GuestAccount is the account a server uses when a client logs in without a login name.
 const GuestAccount = "guest"
 
-// User flags are stored as a 2 byte bitmap and represent various user states
+// UserFlags is the bitmap of a user's states that a server sends in user lists and change
+// notifications.
+type UserFlags uint16
+
+// The user flag bits.
 const (
-	UserFlagAway        = 0 // User is away
-	UserFlagAdmin       = 1 // User is admin
-	UserFlagRefusePM    = 2 // User refuses private messages
-	UserFlagRefusePChat = 3 // User refuses private chat
+	UserFlagAway        UserFlags = 1 << iota // User is away
+	UserFlagAdmin                             // User is admin
+	UserFlagRefusePM                          // User refuses private messages
+	UserFlagRefusePChat                       // User refuses private chat
 )
 
-// User options are sent from clients and represent options set in the client's preferences.
+// Has reports whether every bit of flag is set in f.
+func (f UserFlags) Has(flag UserFlags) bool {
+	return f&flag == flag
+}
+
+// Set sets or clears the bits of flag in f.
+func (f *UserFlags) Set(flag UserFlags, on bool) {
+	if on {
+		*f |= flag
+	} else {
+		*f &^= flag
+	}
+}
+
+// Bytes returns the flags in their 2-byte wire form.
+func (f UserFlags) Bytes() []byte {
+	return binary.BigEndian.AppendUint16(nil, uint16(f))
+}
+
+// UserOptions is the bitmap of preferences a client sends in FieldOptions with
+// TranSetClientUserInfo and TranAgreed.
+type UserOptions uint16
+
+// The user option bits.
 const (
-	UserOptRefusePM     = 0 // User has "Refuse private messages" pref set
-	UserOptRefuseChat   = 1 // User has "Refuse private chat" pref set
-	UserOptAutoResponse = 2 // User has "Automatic response" pref set
+	UserOptRefusePM     UserOptions = 1 << iota // "Refuse private messages" is set
+	UserOptRefuseChat                           // "Refuse private chat" is set
+	UserOptAutoResponse                         // "Automatic response" is set
 )
 
-type UserFlags [2]byte
-
-func (f *UserFlags) IsSet(i int) bool {
-	flagBitmap := big.NewInt(int64(binary.BigEndian.Uint16(f[:])))
-	return flagBitmap.Bit(i) == 1
+// Has reports whether every bit of opt is set in o.
+func (o UserOptions) Has(opt UserOptions) bool {
+	return o&opt == opt
 }
 
-func (f *UserFlags) Set(i int, newVal uint) {
-	flagBitmap := big.NewInt(int64(binary.BigEndian.Uint16(f[:])))
-	flagBitmap.SetBit(flagBitmap, i, newVal)
-	binary.BigEndian.PutUint16(f[:], uint16(flagBitmap.Int64()))
+// Set sets or clears the bits of opt in o.
+func (o *UserOptions) Set(opt UserOptions, on bool) {
+	if on {
+		*o |= opt
+	} else {
+		*o &^= opt
+	}
 }
 
+// Bytes returns the options in their 2-byte wire form.
+func (o UserOptions) Bytes() []byte {
+	return binary.BigEndian.AppendUint16(nil, uint16(o))
+}
+
+// User is an entry in a server's user list.
 type User struct {
-	ID    [2]byte
-	Icon  []byte // Size 2
-	Flags []byte // Size 2
-	Name  string // Variable length user name
-
+	ID    ClientID
+	Icon  uint16
+	Flags UserFlags
+	Name  string
 }
 
 // MarshalBinary encodes the user list entry.
 func (u User) MarshalBinary() ([]byte, error) {
-	nameLen := make([]byte, 2)
-	binary.BigEndian.PutUint16(nameLen, uint16(len(u.Name)))
-
-	b := slices.Concat(
-		u.ID[:],
-		fixed16(u.Icon),
-		fixed16(u.Flags),
-		nameLen,
-		[]byte(u.Name),
-	)
-
-	return b, nil
+	if len(u.Name) > math.MaxUint16 {
+		return nil, fmt.Errorf("user name of %d bytes exceeds the %d byte limit", len(u.Name), math.MaxUint16)
+	}
+	b := make([]byte, 0, 8+len(u.Name))
+	b = binary.BigEndian.AppendUint16(b, uint16(u.ID))
+	b = binary.BigEndian.AppendUint16(b, u.Icon)
+	b = binary.BigEndian.AppendUint16(b, uint16(u.Flags))
+	b = binary.BigEndian.AppendUint16(b, uint16(len(u.Name)))
+	return append(b, u.Name...), nil
 }
 
 // UnmarshalBinary decodes a user list entry.
@@ -72,33 +100,20 @@ func (u *User) UnmarshalBinary(p []byte) error {
 	if len(p) < 8+namelen {
 		return fmt.Errorf("user name overruns entry: need %d bytes, have %d", 8+namelen, len(p))
 	}
-	u.ID = [2]byte(p[0:2])
-	u.Icon = bytes.Clone(p[2:4])
-	u.Flags = bytes.Clone(p[4:6])
+	u.ID = ClientID(binary.BigEndian.Uint16(p[0:2]))
+	u.Icon = binary.BigEndian.Uint16(p[2:4])
+	u.Flags = UserFlags(binary.BigEndian.Uint16(p[4:6]))
 	u.Name = string(p[8 : 8+namelen])
 
 	return nil
 }
 
-// fixed16 returns the 2-byte form of a protocol integer sent as 16 or 32 bits, so a malformed
-// value cannot shift the fields that follow it in a user list entry. Other lengths encode as 0.
-func fixed16(b []byte) []byte {
-	switch len(b) {
-	case 2:
-		return b
-	case 4:
-		return b[2:]
+// Obfuscate returns a copy of p with every byte inverted (255 - b), the scrambling Hotline
+// applies to logins and passwords on the wire. It is its own inverse, and it is not encryption.
+func Obfuscate(p []byte) []byte {
+	out := make([]byte, len(p))
+	for i, b := range p {
+		out[i] = 255 - b
 	}
-	return []byte{0, 0}
-}
-
-// EncodeString takes []byte s containing cleartext and rotates by 255 into obfuscated cleartext.
-// The Hotline protocol uses this format for sending passwords over network.
-// Not secure, but hey, it was the 90s!
-func EncodeString(clearText []byte) []byte {
-	obfuText := make([]byte, len(clearText))
-	for i := 0; i < len(clearText); i++ {
-		obfuText[i] = 255 - clearText[i]
-	}
-	return obfuText
+	return out
 }

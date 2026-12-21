@@ -15,10 +15,6 @@ func TestFilePathComponentLengths(t *testing.T) {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			name := bytes.Repeat([]byte{'x'}, size)
 			component := append([]byte{0, 0, byte(size)}, name...)
-			var item FilePathItem
-			require.NoError(t, item.UnmarshalBinary(component))
-			assert.Equal(t, byte(size), item.Len)
-			assert.Equal(t, name, item.Name)
 			var fp FilePath
 			err := fp.UnmarshalBinary(append([]byte{0, 1}, component...))
 			require.NoError(t, err)
@@ -32,25 +28,18 @@ func TestFilePathRejectsTruncatedComponents(t *testing.T) {
 	for _, size := range []int{1, 252, 253, 254, 255} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			component := append([]byte{0, 0, byte(size)}, bytes.Repeat([]byte{'x'}, size-1)...)
-			var item FilePathItem
-			err := item.UnmarshalBinary(component)
-			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-			advance, token, err := fileItemScanner(component, false)
-			assert.Zero(t, advance)
-			assert.Nil(t, token)
-			require.NoError(t, err) // Wait for more data until EOF.
-			_, _, err = fileItemScanner(component, true)
-			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			var fp FilePath
-			err = fp.UnmarshalBinary(append([]byte{0, 1}, component...))
+			err := fp.UnmarshalBinary(append([]byte{0, 1}, component...))
 			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		})
 	}
-	for _, data := range [][]byte{{0}, {0, 1}, {0, 1, 0}, {0, 1, 0, 0}, {0, 2, 0, 0, 1, 'x'}} {
+	for _, data := range [][]byte{{0, 1}, {0, 1, 0}, {0, 1, 0, 0}, {0, 2, 0, 0, 1, 'x'}} {
 		var fp FilePath
 		err := fp.UnmarshalBinary(data)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	}
+	var fp FilePath
+	require.Error(t, fp.UnmarshalBinary([]byte{0}), "a lone byte is not an item count")
 }
 
 func FuzzFilePathUnmarshal(f *testing.F) {
@@ -63,9 +52,13 @@ func FuzzFilePathUnmarshal(f *testing.F) {
 		if err != nil {
 			return
 		}
-		require.Equal(t, int(fp.Len()), len(fp.Items))
-		for _, item := range fp.Items {
-			require.Equal(t, int(item.Len), len(item.Name))
+		require.Equal(t, fp.Len(), len(fp.Items))
+		if len(data) == 0 {
+			return // the root path, which has no encoded form of its own
 		}
+		// Whatever decodes re-encodes to the bytes it came from, less any trailing data.
+		b, err := fp.MarshalBinary()
+		require.NoError(t, err)
+		require.Equal(t, data[:len(b)], b)
 	})
 }

@@ -1,6 +1,7 @@
 package hotline
 
 import (
+	"encoding"
 	"encoding/binary"
 	"testing"
 
@@ -9,79 +10,84 @@ import (
 )
 
 // UnmarshalBinary is covered in decode_test.go. This file covers the constructors, the marshal
-// path, encode↔decode symmetry, and ForkType.String().
+// path, encode↔decode symmetry.
 
-func TestForkType_String(t *testing.T) {
-	assert.Equal(t, "DATA", ForkTypeDATA.String())
-	assert.Equal(t, "INFO", ForkTypeINFO.String())
-	assert.Equal(t, "MACR", ForkTypeMACR.String())
+// resumeBytes builds resume data by hand, as the protocol lays it out, for the given forks and
+// offsets.
+func resumeBytes(forks ...ForkInfo) []byte {
+	b := []byte("RFLT")
+	b = append(b, 0, 1)                // version
+	b = append(b, make([]byte, 34)...) // reserved
+	b = binary.BigEndian.AppendUint16(b, uint16(len(forks)))
+	for _, f := range forks {
+		b = append(b, f.Fork[:]...)
+		b = binary.BigEndian.AppendUint32(b, f.Offset)
+		b = append(b, make([]byte, 8)...) // reserved
+	}
+	return b
 }
 
-func TestNewForkInfoList(t *testing.T) {
-	fil := NewForkInfoList([]byte{0x00, 0x00, 0x10, 0x00})
-	assert.Equal(t, ForkTypeDATA, fil.Fork)
-	assert.Equal(t, [4]byte{0x00, 0x00, 0x10, 0x00}, fil.DataSize)
-	assert.Equal(t, uint32(0x1000), binary.BigEndian.Uint32(fil.DataSize[:]))
-}
-
-func TestNewFileResumeData(t *testing.T) {
-	frd := NewFileResumeData([]ForkInfoList{*NewForkInfoList([]byte{0, 0, 0, 5})})
-
-	assert.Equal(t, FormatRFLT, frd.Format)
-	assert.Equal(t, [2]byte{0, 1}, frd.Version)
-	assert.Equal(t, [2]byte{0, 1}, frd.ForkCount, "ForkCount low byte tracks the list length")
-	require.Len(t, frd.ForkInfoList, 1)
-}
-
-func TestFileResumeData_BinaryMarshal(t *testing.T) {
-	frd := NewFileResumeData([]ForkInfoList{
-		*NewForkInfoList([]byte{0, 0, 0, 5}),
-		*NewForkInfoList([]byte{0, 0, 0, 9}),
-	})
-
-	b, err := frd.BinaryMarshal()
+func TestFileResumeData_MarshalBinary(t *testing.T) {
+	forks := []ForkInfo{{Fork: ForkTypeDATA, Offset: 5}, {Fork: ForkTypeMACR, Offset: 0x01020304}}
+	b, err := FileResumeData{Forks: forks}.MarshalBinary()
 	require.NoError(t, err)
+	assert.Equal(t, resumeBytes(forks...), b)
 	assert.Len(t, b, resumeDataHeaderLen+2*forkInfoLen)
-	assert.Equal(t, FormatRFLT[:], b[0:4])
-	assert.Equal(t, byte(2), b[41], "ForkCount low byte")
 }
+
+// FileResumeData implements the standard interfaces, so generic encoders can use it.
+var (
+	_ encoding.BinaryMarshaler   = FileResumeData{}
+	_ encoding.BinaryUnmarshaler = (*FileResumeData)(nil)
+)
 
 func TestFileResumeData_RoundTrip(t *testing.T) {
 	tests := []struct {
 		name  string
-		forks []ForkInfoList
+		forks []ForkInfo
 	}{
 		{
 			name:  "two forks",
-			forks: []ForkInfoList{*NewForkInfoList([]byte{0, 0, 0, 5}), *NewForkInfoList([]byte{0, 0, 1, 0})},
+			forks: []ForkInfo{{Fork: ForkTypeDATA, Offset: 5}, {Fork: ForkTypeINFO, Offset: 0x100}},
 		},
 		{
 			name: "three forks",
-			forks: []ForkInfoList{
-				*NewForkInfoList([]byte{0, 0, 0, 5}),
-				*NewForkInfoList([]byte{0, 0, 1, 0}),
-				*NewForkInfoList([]byte{0, 0, 0, 1}),
+			forks: []ForkInfo{
+				{Fork: ForkTypeDATA, Offset: 5},
+				{Fork: ForkTypeINFO, Offset: 0x100},
+				{Fork: ForkTypeMACR, Offset: 1},
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			original := NewFileResumeData(tt.forks)
-
-			b, err := original.BinaryMarshal()
+			b, err := FileResumeData{Forks: tt.forks}.MarshalBinary()
 			require.NoError(t, err)
 
 			var decoded FileResumeData
 			require.NoError(t, decoded.UnmarshalBinary(b))
-
-			// Format/Version/ForkCount and every fork survive the round trip. BinaryMarshal writes
-			// with LittleEndian and UnmarshalBinary reads with BigEndian, but all fields are
-			// [n]byte arrays, so the encoding is endian-neutral — this test pins that.
-			assert.Equal(t, original.Format, decoded.Format)
-			assert.Equal(t, original.Version, decoded.Version)
-			assert.Equal(t, original.ForkCount, decoded.ForkCount)
-			assert.Equal(t, original.ForkInfoList, decoded.ForkInfoList)
+			assert.Equal(t, tt.forks, decoded.Forks)
 		})
 	}
+}
+
+// Decoding replaces the forks held, rather than adding to them.
+func TestFileResumeData_UnmarshalBinary_replaces(t *testing.T) {
+	b := resumeBytes(ForkInfo{Fork: ForkTypeDATA, Offset: 7})
+	var frd FileResumeData
+	require.NoError(t, frd.UnmarshalBinary(b))
+	require.NoError(t, frd.UnmarshalBinary(b))
+	assert.Equal(t, []ForkInfo{{Fork: ForkTypeDATA, Offset: 7}}, frd.Forks)
+}
+
+// The fork count is two bytes: a count of 256 or more is read in full, not by its low byte.
+func TestFileResumeData_UnmarshalBinary_fullForkCount(t *testing.T) {
+	forks := make([]ForkInfo, 257)
+	for i := range forks {
+		forks[i] = ForkInfo{Fork: ForkTypeDATA, Offset: uint32(i)}
+	}
+	var frd FileResumeData
+	require.NoError(t, frd.UnmarshalBinary(resumeBytes(forks...)))
+	assert.Len(t, frd.Forks, 257)
 }

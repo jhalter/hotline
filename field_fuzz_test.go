@@ -66,7 +66,6 @@ func TestField_RoundTrip(t *testing.T) {
 			var decoded Field
 			require.NoError(t, decoded.UnmarshalBinary(encoded))
 			assert.Equal(t, tt.field.Type, decoded.Type)
-			assert.Equal(t, tt.field.FieldSize, decoded.FieldSize)
 			assert.Equal(t, tt.field.Data, decoded.Data)
 		})
 	}

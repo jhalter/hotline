@@ -22,3 +22,15 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./... -race -shuffle=on
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16

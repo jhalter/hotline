@@ -151,6 +151,7 @@ This is the list of all transactions in the current version of Hotline software:
 | 211 | Download info                | Server        | myTran_DownloadInfo         |
 | 212 | Download banner              | Client        | myTran_DownloadBanner       |
 | 213 | Upload folder                | Client        | myTran_UploadFldr           |
+| 214 | Cancel download (see below)  | Client        |                             |
 | 300 | Get user name list           | Client        | myTran_GetUserNameList      |
 | 301 | Notify of a user change      | Server        | myTran_NotifyChangeUser     |
 | 302 | Notify of a delete user      | Server        | myTran_NotifyDeleteUser     |
@@ -1058,6 +1059,22 @@ After this, server sends the file content using this new TCP connection.
 
 ---
 
+### Cancel Download (214)
+
+- **Initiator:** Client
+
+Not in the 1.9 documentation. Hotline Server 1.9.1 cancels the sender's download whose reference number is given, and replies with no fields. It ignores a reference number of 0, and one that belongs to another client.
+
+**Fields used in the request:**
+
+| ID  | Field Name       | Note                                 |
+|-----|------------------|--------------------------------------|
+| 107 | Reference number | From the reply to a download request |
+
+**Fields used in the reply:** None
+
+---
+
 ### Upload Folder (213)
 
 - **Constant:** myTran_UploadFldr
@@ -1603,6 +1620,23 @@ Transactions 202 (Download File), 203 (Upload File), 210 (Download Folder) and 2
 | RSVD             | 4    |        |                           |
 | Data size        | 4    |        | Actual file content size  |
 
+The data fork follows its header. When the fork count is 3, a resource fork header and the resource fork follow the data fork:
+
+### Flat File Resource Fork Header
+
+| Description      | Size | Data   | Note                      |
+|------------------|------|--------|---------------------------|
+| Fork type        | 4    | 'MACR' | 0x4D414352                |
+| Compression type | 4    | 0      | Currently no compression  |
+| RSVD             | 4    |        |                           |
+| Data size        | 4    |        | Resource fork size        |
+
+### Transfer Size
+
+The transfer size a download announces counts every byte that follows the HTXF handshake: the 24-byte file header, the information fork header and fork, the data fork header and fork and, when the fork count is 3, the resource fork header and fork. Hotline Server 1.9.1 computes a download's size as the three forks' sizes plus 72, the four headers, so it counts a resource fork header even for a file with an empty resource fork. When a transfer resumes, the data fork header gives the bytes left to send, not the whole fork.
+
+Some clients leave the format field zero; servers accept it.
+
 ---
 
 ## Transaction Fields
@@ -1656,6 +1690,8 @@ This field is represented as 64-bit bitmap. The specific bit meaning is describe
 
 ### User Alias (111)
 - **Constant:** myField_UserAlias
+
+Hotline Server 1.9 reads up to 64 bytes of this field when an account is created or modified, and does not return it.
 
 ### User Flags (112)
 - **Constant:** myField_UserFlags

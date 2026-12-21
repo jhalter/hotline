@@ -1,10 +1,12 @@
 package hotline
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
-	"slices"
+	"math"
 )
 
 // flatFileInfoForkMinLen is the fixed-size portion of a FlatFileInformationFork
@@ -15,259 +17,280 @@ const flatFileInfoForkMinLen = 72
 // the fixed-size fields plus the maximum name and comment (both uint16-length-prefixed).
 const flatFileInfoForkMaxLen = flatFileInfoForkMinLen + 65535 + 2 + 65535
 
+// flatFileHeaderLen is the length of the header that starts a flattened file object: the format
+// "FILP", version 1, 16 reserved bytes and the fork count.
+const flatFileHeaderLen = 24
+
+// flatFileFormat identifies a flattened file object: "FILP".
+const flatFileFormat = "FILP"
+
+// FlattenedFileObject is the start of a file in transit: its information fork, then the header of
+// the data fork that follows. When ForkCount is 3, a resource fork header and the resource fork
+// follow the data.
 type FlattenedFileObject struct {
-	FlatFileHeader                FlatFileHeader
-	FlatFileInformationForkHeader FlatFileForkHeader
-	FlatFileInformationFork       FlatFileInformationFork
-	FlatFileDataForkHeader        FlatFileForkHeader
-	FlatFileResForkHeader         FlatFileForkHeader
+	ForkCount               uint16 // 2, or 3 when a resource fork follows the data fork
+	FlatFileInformationFork FlatFileInformationFork
+	FlatFileDataForkHeader  FlatFileForkHeader
+	FlatFileResForkHeader   FlatFileForkHeader // Sent after the data fork, not by MarshalBinary
 }
 
-// FlatFileHeader is the first section of a "Flattened File Object".  All fields have static values.
-type FlatFileHeader struct {
-	Format    [4]byte  // Always "FILP"
-	Version   [2]byte  // Always 1
-	RSVD      [16]byte // Always empty zeros
-	ForkCount [2]byte  // Number of forks, either 2 or 3 if there is a resource fork
-}
-
+// FlatFileInformationFork describes a file: its type, creator, dates, name and comment.
+//
+// For PlatformAMAC, PlatformFlags holds the file's Finder flags (FInfo.fdFlags) in its low 16
+// bits. Hotline Server 1.9 sends a file's own Finder flags there, and on upload applies the
+// client's to the new file after clearing kHasBeenInited (0x0100) and kIsAlias (0x8000).
 type FlatFileInformationFork struct {
-	Platform         [4]byte // Operating System used. ("AMAC" or "MWIN")
-	TypeSignature    [4]byte // File type signature
-	CreatorSignature [4]byte // File creator signature
-	Flags            [4]byte
-	PlatformFlags    [4]byte
-	RSVD             [32]byte
-	CreateDate       [8]byte
-	ModifyDate       [8]byte
-	NameScript       [2]byte
-	NameSize         [2]byte // Length of file name (Maximum 128 characters)
-	Name             []byte  // File name
-	CommentSize      [2]byte // Length of the comment
-	Comment          []byte  // File comment
-
+	Platform         FourCC // Operating system: PlatformAMAC or PlatformMWIN
+	TypeSignature    FourCC // File type code
+	CreatorSignature FourCC // File creator code
+	Flags            uint32 // Unused: Hotline Server 1.9 sends zero
+	PlatformFlags    uint32 // Finder flags, for PlatformAMAC
+	CreateDate       FileTime
+	ModifyDate       FileTime
+	NameScript       uint16 // Script of the name: 0 for Roman
+	Name             []byte // File name, at most 65535 bytes
+	Comment          []byte // File comment, at most 65535 bytes
 }
 
-func NewFlatFileInformationFork(fileName string, modifyTime [8]byte, typeSignature string, creatorSignature string) FlatFileInformationFork {
+// finderFlagHasBeenInited is the Finder flag kHasBeenInited: the Finder has placed the file's
+// icon in its folder. Every file the Finder has seen carries it.
+const finderFlagHasBeenInited = 0x0100
+
+// NewFlatFileInformationFork returns the information fork of a Mac file named fileName, of
+// type ft, using modifyTime as both its creation and modification date.
+func NewFlatFileInformationFork(fileName string, modifyTime FileTime, ft FileType) FlatFileInformationFork {
 	return FlatFileInformationFork{
-		Platform:         PlatformAMAC,                      // TODO: Remove hardcode to support "MWIN" Platform (maybe?)
-		TypeSignature:    [4]byte([]byte(typeSignature)),    // TODO: Don't infer types from filename
-		CreatorSignature: [4]byte([]byte(creatorSignature)), // TODO: Don't infer types from filename
-		PlatformFlags:    [4]byte{0, 0, 1, 0},               // TODO: What is this?
-		CreateDate:       modifyTime,                        // some filesystems don't support createTime
+		Platform:         PlatformAMAC,
+		TypeSignature:    ft.TypeCode,
+		CreatorSignature: ft.CreatorCode,
+		PlatformFlags:    finderFlagHasBeenInited,
+		CreateDate:       modifyTime, // some filesystems don't support createTime
 		ModifyDate:       modifyTime,
 		Name:             []byte(fileName),
-		Comment:          []byte{}, // TODO: implement (maybe?)
+		Comment:          []byte{},
 	}
 }
 
-func (ffif *FlatFileInformationFork) FriendlyType() []byte {
-	if name, ok := friendlyCreatorNames[string(ffif.TypeSignature[:])]; ok {
-		return []byte(name)
+// FriendlyType returns a readable name for the file's type, or the type code itself.
+func (ffif *FlatFileInformationFork) FriendlyType() string {
+	if name, ok := friendlyCreatorNames[ffif.TypeSignature]; ok {
+		return name
 	}
-	return ffif.TypeSignature[:]
+	return string(ffif.TypeSignature)
 }
 
-func (ffif *FlatFileInformationFork) FriendlyCreator() []byte {
-	if name, ok := friendlyCreatorNames[string(ffif.CreatorSignature[:])]; ok {
-		return []byte(name)
+// FriendlyCreator returns a readable name for the file's creator, or the creator code itself.
+func (ffif *FlatFileInformationFork) FriendlyCreator() string {
+	if name, ok := friendlyCreatorNames[ffif.CreatorSignature]; ok {
+		return name
 	}
-	return ffif.CreatorSignature[:]
+	return string(ffif.CreatorSignature)
 }
 
+// SetComment sets the file comment, returning an error if it is longer than 65535 bytes.
 func (ffif *FlatFileInformationFork) SetComment(comment []byte) error {
-	if len(comment) > 65535 {
-		return fmt.Errorf("file comment too long: %d bytes, maximum is 65535", len(comment))
+	if len(comment) > math.MaxUint16 {
+		return fmt.Errorf("file comment too long: %d bytes, maximum is %d", len(comment), math.MaxUint16)
 	}
-
-	commentSize := make([]byte, 2)
 	ffif.Comment = comment
-	binary.BigEndian.PutUint16(commentSize, uint16(len(comment)))
-	ffif.CommentSize = [2]byte(commentSize)
 	return nil
 }
 
-// DataSize calculates the size of the flat file information fork, which is
-// 72 bytes for the fixed length fields plus the length of the Name + Comment
-func (ffif *FlatFileInformationFork) DataSize() []byte {
-	size := make([]byte, 4)
-
-	dataSize := len(ffif.Name) + len(ffif.Comment) + 74 // 74 = len of fixed size headers
-
-	binary.BigEndian.PutUint32(size, uint32(dataSize))
-
-	return size
+// encodedLen returns the length of the encoded information fork.
+func (ffif *FlatFileInformationFork) encodedLen() int {
+	return flatFileInfoForkMinLen + len(ffif.Name) + 2 + len(ffif.Comment)
 }
 
-func (ffif *FlatFileInformationFork) Size() [4]byte {
-	size := [4]byte{}
-
-	dataSize := len(ffif.Name) + len(ffif.Comment) + 74 // 74 = len of fixed size headers
-
-	binary.BigEndian.PutUint32(size[:], uint32(dataSize))
-
-	return size
-}
-
-func (ffo *FlattenedFileObject) TransferSize(offset int64) []byte {
-	// get length of the FlattenedFileObject, including the info fork
-	b, _ := ffo.MarshalBinary()
-	payloadSize := len(b)
-
-	// length of data fork
-	dataSize := binary.BigEndian.Uint32(ffo.FlatFileDataForkHeader.DataSize[:])
-
-	// length of resource fork
-	resForkSize := binary.BigEndian.Uint32(ffo.FlatFileResForkHeader.DataSize[:])
-
-	size := make([]byte, 4)
-	binary.BigEndian.PutUint32(size, dataSize+resForkSize+uint32(payloadSize)-uint32(offset))
-
-	return size
-}
-
-func (ffif *FlatFileInformationFork) ReadNameSize() []byte {
-	size := make([]byte, 2)
-	binary.BigEndian.PutUint16(size, uint16(len(ffif.Name)))
-
-	return size
-}
-
-type FlatFileForkHeader struct {
-	ForkType        ForkType // Either INFO, DATA or MACR
-	CompressionType [4]byte
-	RSVD            [4]byte
-	DataSize        [4]byte
-}
-
-// MarshalBinary encodes the information fork.
+// MarshalBinary encodes the information fork. It returns an error if the name or comment is
+// longer than 65535 bytes, or a code is not four bytes.
 func (ffif FlatFileInformationFork) MarshalBinary() ([]byte, error) {
-	buf := slices.Concat(
-		ffif.Platform[:],
-		ffif.TypeSignature[:],
-		ffif.CreatorSignature[:],
-		ffif.Flags[:],
-		ffif.PlatformFlags[:],
-		ffif.RSVD[:],
-		ffif.CreateDate[:],
-		ffif.ModifyDate[:],
-		ffif.NameScript[:],
-		ffif.ReadNameSize(),
-		ffif.Name,
-		ffif.CommentSize[:],
-		ffif.Comment,
-	)
-
-	return buf, nil
+	if len(ffif.Name) > math.MaxUint16 {
+		return nil, fmt.Errorf("file name of %d bytes exceeds the %d byte limit", len(ffif.Name), math.MaxUint16)
+	}
+	if len(ffif.Comment) > math.MaxUint16 {
+		return nil, fmt.Errorf("file comment of %d bytes exceeds the %d byte limit", len(ffif.Comment), math.MaxUint16)
+	}
+	b := make([]byte, 0, ffif.encodedLen())
+	var err error
+	if b, err = appendFourCC(b, "platform", ffif.Platform); err != nil {
+		return nil, err
+	}
+	if b, err = appendFourCC(b, "file type", ffif.TypeSignature); err != nil {
+		return nil, err
+	}
+	if b, err = appendFourCC(b, "file creator", ffif.CreatorSignature); err != nil {
+		return nil, err
+	}
+	b = binary.BigEndian.AppendUint32(b, ffif.Flags)
+	b = binary.BigEndian.AppendUint32(b, ffif.PlatformFlags)
+	b = append(b, make([]byte, 32)...) // reserved
+	b = append(b, ffif.CreateDate[:]...)
+	b = append(b, ffif.ModifyDate[:]...)
+	b = binary.BigEndian.AppendUint16(b, ffif.NameScript)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(ffif.Name)))
+	b = append(b, ffif.Name...)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(ffif.Comment)))
+	return append(b, ffif.Comment...), nil
 }
 
-// UnmarshalBinary decodes an information fork.
+// UnmarshalBinary decodes an information fork. The comment and its size are optional.
 func (ffif *FlatFileInformationFork) UnmarshalBinary(b []byte) error {
 	if len(b) < flatFileInfoForkMinLen {
 		return fmt.Errorf("flat file information fork too short: %d bytes, need at least %d", len(b), flatFileInfoForkMinLen)
 	}
 
-	bs := binary.BigEndian.Uint16(b[70:72])
-	nameEnd := flatFileInfoForkMinLen + int(bs)
+	nameEnd := flatFileInfoForkMinLen + int(binary.BigEndian.Uint16(b[70:72]))
 	if len(b) < nameEnd {
 		return fmt.Errorf("flat file information fork name overruns buffer: need %d bytes, have %d", nameEnd, len(b))
 	}
 
-	ffif.Platform = [4]byte(b[0:4])
-	ffif.TypeSignature = [4]byte(b[4:8])
-	ffif.CreatorSignature = [4]byte(b[8:12])
-	ffif.Flags = [4]byte(b[12:16])
-	ffif.PlatformFlags = [4]byte(b[16:20])
-	ffif.RSVD = [32]byte(b[20:52])
-	ffif.CreateDate = [8]byte(b[52:60])
-	ffif.ModifyDate = [8]byte(b[60:68])
-	ffif.NameScript = [2]byte(b[68:70])
-	ffif.NameSize = [2]byte(b[70:72])
-	ffif.Name = b[72:nameEnd]
-
+	var comment []byte
 	if len(b) > nameEnd {
 		if len(b) < nameEnd+2 {
-			return fmt.Errorf("flat file information fork comment size overruns buffer")
+			return errors.New("flat file information fork comment size overruns buffer")
 		}
-		ffif.CommentSize = [2]byte(b[nameEnd : nameEnd+2])
-		commentLen := binary.BigEndian.Uint16(ffif.CommentSize[:])
-
-		commentStartPos := nameEnd + 2
-		commentEndPos := nameEnd + 2 + int(commentLen)
-		if len(b) < commentEndPos {
-			return fmt.Errorf("flat file information fork comment overruns buffer: need %d bytes, have %d", commentEndPos, len(b))
+		commentEnd := nameEnd + 2 + int(binary.BigEndian.Uint16(b[nameEnd:nameEnd+2]))
+		if len(b) < commentEnd {
+			return fmt.Errorf("flat file information fork comment overruns buffer: need %d bytes, have %d", commentEnd, len(b))
 		}
-
-		ffif.Comment = b[commentStartPos:commentEndPos]
+		comment = bytes.Clone(b[nameEnd+2 : commentEnd])
 	}
 
+	*ffif = FlatFileInformationFork{
+		Platform:         fourCC(b[0:4]),
+		TypeSignature:    fourCC(b[4:8]),
+		CreatorSignature: fourCC(b[8:12]),
+		Flags:            binary.BigEndian.Uint32(b[12:16]),
+		PlatformFlags:    binary.BigEndian.Uint32(b[16:20]),
+		CreateDate:       FileTime(b[52:60]),
+		ModifyDate:       FileTime(b[60:68]),
+		NameScript:       binary.BigEndian.Uint16(b[68:70]),
+		Name:             bytes.Clone(b[72:nameEnd]),
+		Comment:          comment,
+	}
 	return nil
+}
+
+// FlatFileForkHeader precedes each fork of a flattened file object.
+type FlatFileForkHeader struct {
+	ForkType        FourCC // ForkTypeINFO, ForkTypeDATA or ForkTypeMACR
+	CompressionType uint32 // 0: uncompressed
+	DataSize        uint32 // Length of the fork that follows
+}
+
+// flatFileForkHeaderLen is the length of an encoded fork header: its type, compression type, 4
+// reserved bytes and data size.
+const flatFileForkHeaderLen = 16
+
+// MarshalBinary encodes the fork header. It returns an error if the fork type is not four bytes.
+func (h FlatFileForkHeader) MarshalBinary() ([]byte, error) {
+	b, err := appendFourCC(make([]byte, 0, flatFileForkHeaderLen), "fork type", h.ForkType)
+	if err != nil {
+		return nil, err
+	}
+	b = binary.BigEndian.AppendUint32(b, h.CompressionType)
+	b = append(b, 0, 0, 0, 0) // reserved
+	return binary.BigEndian.AppendUint32(b, h.DataSize), nil
+}
+
+// UnmarshalBinary decodes a fork header.
+func (h *FlatFileForkHeader) UnmarshalBinary(b []byte) error {
+	if len(b) < flatFileForkHeaderLen {
+		return fmt.Errorf("fork header too short: %d bytes, need %d", len(b), flatFileForkHeaderLen)
+	}
+	*h = FlatFileForkHeader{
+		ForkType:        fourCC(b[0:4]),
+		CompressionType: binary.BigEndian.Uint32(b[4:8]),
+		DataSize:        binary.BigEndian.Uint32(b[12:16]),
+	}
+	return nil
+}
+
+// readForkHeader reads a fork header from r.
+func readForkHeader(r io.Reader) (FlatFileForkHeader, error) {
+	var b [flatFileForkHeaderLen]byte
+	if _, err := io.ReadFull(r, b[:]); err != nil {
+		return FlatFileForkHeader{}, err
+	}
+	var h FlatFileForkHeader
+	err := h.UnmarshalBinary(b[:])
+	return h, err
+}
+
+// TransferSize returns the number of bytes a download of the file sends: this object, the data
+// fork and, when ForkCount is 3, the resource fork header and the resource fork. For a resumed
+// download, the data fork header gives the bytes left to send, so set its DataSize to those. It
+// returns an error if the size does not fit in the 32 bits a transfer size takes.
+func (ffo *FlattenedFileObject) TransferSize() (uint32, error) {
+	size := int64(flatFileHeaderLen+flatFileForkHeaderLen+ffo.FlatFileInformationFork.encodedLen()+flatFileForkHeaderLen) +
+		ffo.dataSize()
+	if ffo.ForkCount == 3 {
+		size += flatFileForkHeaderLen + ffo.rsrcSize()
+	}
+	if size > math.MaxUint32 {
+		return 0, fmt.Errorf("transfer size %d exceeds the maximum of %d", size, uint32(math.MaxUint32))
+	}
+	return uint32(size), nil
 }
 
 // MarshalBinary encodes the flattened file object up to and including the data fork header. The
 // fork data, and the resource fork that may follow it, are sent separately.
 func (ffo FlattenedFileObject) MarshalBinary() ([]byte, error) {
-	buf := slices.Concat(
-		ffo.FlatFileHeader.Format[:],
-		ffo.FlatFileHeader.Version[:],
-		ffo.FlatFileHeader.RSVD[:],
-		ffo.FlatFileHeader.ForkCount[:],
-		[]byte("INFO"),
-		[]byte{0, 0, 0, 0},
-		make([]byte, 4),
-		ffo.FlatFileInformationFork.DataSize(),
-		ffo.FlatFileInformationFork.Platform[:],
-		ffo.FlatFileInformationFork.TypeSignature[:],
-		ffo.FlatFileInformationFork.CreatorSignature[:],
-		ffo.FlatFileInformationFork.Flags[:],
-		ffo.FlatFileInformationFork.PlatformFlags[:],
-		ffo.FlatFileInformationFork.RSVD[:],
-		ffo.FlatFileInformationFork.CreateDate[:],
-		ffo.FlatFileInformationFork.ModifyDate[:],
-		ffo.FlatFileInformationFork.NameScript[:],
-		ffo.FlatFileInformationFork.ReadNameSize(),
-		ffo.FlatFileInformationFork.Name,
-		ffo.FlatFileInformationFork.CommentSize[:],
-		ffo.FlatFileInformationFork.Comment,
-		ffo.FlatFileDataForkHeader.ForkType[:],
-		ffo.FlatFileDataForkHeader.CompressionType[:],
-		ffo.FlatFileDataForkHeader.RSVD[:],
-		ffo.FlatFileDataForkHeader.DataSize[:],
-	)
+	info, err := ffo.FlatFileInformationFork.MarshalBinary()
+	if err != nil {
+		return nil, err
+	}
+	b := make([]byte, 0, flatFileHeaderLen+flatFileForkHeaderLen+len(info)+flatFileForkHeaderLen)
+	b = append(b, flatFileFormat...)
+	b = binary.BigEndian.AppendUint16(b, 1) // version
+	b = append(b, make([]byte, 16)...)      // reserved
+	b = binary.BigEndian.AppendUint16(b, ffo.ForkCount)
 
-	return buf, nil
+	infoHeader, _ := FlatFileForkHeader{ForkType: ForkTypeINFO, DataSize: uint32(len(info))}.MarshalBinary()
+	b = append(b, infoHeader...)
+	b = append(b, info...)
+
+	dataHeader, err := ffo.FlatFileDataForkHeader.MarshalBinary()
+	if err != nil {
+		return nil, err
+	}
+	return append(b, dataHeader...), nil
 }
 
 // ReadFrom decodes a flattened file object from r, reading up to and including the data fork
 // header. It leaves the fork data in r for the caller to copy.
+//
+// Like the servers clients were written against, ReadFrom reads the headers by position and does
+// not check their labels (the format, the fork types and the compression types), which some
+// clients fill loosely. A fork count of 3 means a resource fork follows the data fork; any other,
+// that none does. Only the information fork's size is bounded.
 func (ffo *FlattenedFileObject) ReadFrom(r io.Reader) (int64, error) {
 	cr := &countingReader{r: r}
 
-	if err := binary.Read(cr, binary.BigEndian, &ffo.FlatFileHeader); err != nil {
+	var header [flatFileHeaderLen]byte
+	if _, err := io.ReadFull(cr, header[:]); err != nil {
+		return cr.n, err
+	}
+	ffo.ForkCount = binary.BigEndian.Uint16(header[22:24])
+
+	infoHeader, err := readForkHeader(cr)
+	if err != nil {
+		return cr.n, err
+	}
+	if infoHeader.DataSize > flatFileInfoForkMaxLen {
+		return cr.n, fmt.Errorf("flat file information fork size %d exceeds maximum %d", infoHeader.DataSize, flatFileInfoForkMaxLen)
+	}
+	info := make([]byte, infoHeader.DataSize)
+	if _, err := io.ReadFull(cr, info); err != nil {
+		return cr.n, err
+	}
+	if err := ffo.FlatFileInformationFork.UnmarshalBinary(info); err != nil {
 		return cr.n, err
 	}
 
-	if err := binary.Read(cr, binary.BigEndian, &ffo.FlatFileInformationForkHeader); err != nil {
+	if ffo.FlatFileDataForkHeader, err = readForkHeader(cr); err != nil {
 		return cr.n, err
 	}
-
-	dataLen := binary.BigEndian.Uint32(ffo.FlatFileInformationForkHeader.DataSize[:])
-	if dataLen > flatFileInfoForkMaxLen {
-		return cr.n, fmt.Errorf("flat file information fork size %d exceeds maximum %d", dataLen, flatFileInfoForkMaxLen)
-	}
-	ffifBuf := make([]byte, dataLen)
-	if _, err := io.ReadFull(cr, ffifBuf); err != nil {
-		return cr.n, err
-	}
-
-	if err := ffo.FlatFileInformationFork.UnmarshalBinary(ffifBuf); err != nil {
-		return cr.n, err
-	}
-
-	if err := binary.Read(cr, binary.BigEndian, &ffo.FlatFileDataForkHeader); err != nil {
-		return cr.n, err
-	}
-
 	return cr.n, nil
 }
 
@@ -284,9 +307,9 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 func (ffo *FlattenedFileObject) dataSize() int64 {
-	return int64(binary.BigEndian.Uint32(ffo.FlatFileDataForkHeader.DataSize[:]))
+	return int64(ffo.FlatFileDataForkHeader.DataSize)
 }
 
 func (ffo *FlattenedFileObject) rsrcSize() int64 {
-	return int64(binary.BigEndian.Uint32(ffo.FlatFileResForkHeader.DataSize[:]))
+	return int64(ffo.FlatFileResForkHeader.DataSize)
 }

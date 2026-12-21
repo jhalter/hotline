@@ -1,114 +1,77 @@
 package hotline
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 )
 
-// FileResumeData is sent when a client or server would like to resume a transfer from an offset
+// FileResumeData tells the other side of a transfer how much of each fork it already has, so the
+// transfer can resume from there.
 type FileResumeData struct {
-	Format       [4]byte  // "RFLT"
-	Version      [2]byte  // Always 1
-	RSVD         [34]byte // Present in the Hotline protocol docs, but unused.  Left here for documentation purposes.
-	ForkCount    [2]byte  // Length of ForkInfoList.  Either 2 or 3 depending on whether file has a resource fork
-	ForkInfoList []ForkInfoList
+	Forks []ForkInfo
 }
 
-// ForkType represents a 4-byte fork type identifier
-type ForkType [4]byte
-
-// String returns a string representation of the fork type
-func (ft ForkType) String() string {
-	return fmt.Sprintf("%c%c%c%c", ft[0], ft[1], ft[2], ft[3])
+// ForkInfo is the point from which to resume one fork.
+type ForkInfo struct {
+	Fork   FourCC // ForkTypeDATA, ForkTypeINFO or ForkTypeMACR
+	Offset uint32 // Number of bytes of the fork already transferred
 }
 
-type ForkInfoList struct {
-	Fork     ForkType // "DATA", "INFO", or "MACR"
-	DataSize [4]byte  // offset from which to resume the transfer of data
-	RSVDA    [4]byte  // Present in the Hotline protocol docs, but unused.  Left here for documentation purposes.
-	RSVDB    [4]byte  // Present in the Hotline protocol docs, but unused.  Left here for documentation purposes.
-}
+// resumeDataFormat identifies file resume data: "RFLT".
+const resumeDataFormat = "RFLT"
 
-var (
-	ForkTypeDATA = ForkType{0x44, 0x41, 0x54, 0x41} // DATA: Data fork
-	ForkTypeINFO = ForkType{0x49, 0x4E, 0x46, 0x4F} // INFO: Information fork
-	ForkTypeMACR = ForkType{0x4d, 0x41, 0x43, 0x52} // MACR: Mac resource fork
-)
-
-func NewForkInfoList(b []byte) *ForkInfoList {
-	return &ForkInfoList{
-		Fork:     ForkTypeDATA,
-		DataSize: [4]byte{b[0], b[1], b[2], b[3]},
-		RSVDA:    [4]byte{},
-		RSVDB:    [4]byte{},
-	}
-}
-
-var (
-	FormatFILP = [4]byte{0x46, 0x49, 0x4c, 0x50} // Flattened file format: "FILP"
-	FormatRFLT = [4]byte{0x52, 0x46, 0x4C, 0x54} // File resume format: "RFLT" (?)
-
-	PlatformAMAC = [4]byte{0x41, 0x4D, 0x41, 0x43} // Mac platform: "AMAC"
-	PlatformMWIN = [4]byte{0x4D, 0x57, 0x49, 0x4E} // Windows platform: "MWIN"
-)
-
-func NewFileResumeData(list []ForkInfoList) *FileResumeData {
-	return &FileResumeData{
-		Format:       FormatRFLT,
-		Version:      [2]byte{0, 1},
-		RSVD:         [34]byte{},
-		ForkCount:    [2]byte{0, uint8(len(list))},
-		ForkInfoList: list,
-	}
-}
-
-func (frd *FileResumeData) BinaryMarshal() ([]byte, error) {
-	var buf bytes.Buffer
-	_ = binary.Write(&buf, binary.LittleEndian, frd.Format)
-	_ = binary.Write(&buf, binary.LittleEndian, frd.Version)
-	_ = binary.Write(&buf, binary.LittleEndian, frd.RSVD)
-	_ = binary.Write(&buf, binary.LittleEndian, frd.ForkCount)
-	for _, fil := range frd.ForkInfoList {
-		_ = binary.Write(&buf, binary.LittleEndian, fil)
-	}
-
-	return buf.Bytes(), nil
-}
-
-// resumeDataHeaderLen is the fixed-size header (Format, Version, RSVD, ForkCount)
-// that precedes the variable-length fork info list.
+// resumeDataHeaderLen is the length of the fields before the fork list: the format, version,
+// 34 reserved bytes and the fork count.
 const resumeDataHeaderLen = 42
 
-// forkInfoLen is the size of a single ForkInfoList entry.
+// forkInfoLen is the length of one fork's entry: its type, offset and 8 reserved bytes.
 const forkInfoLen = 16
 
+// MarshalBinary encodes the resume data. It returns an error if there are more than 65535 forks,
+// or a fork type is not four bytes.
+func (frd FileResumeData) MarshalBinary() ([]byte, error) {
+	if len(frd.Forks) > math.MaxUint16 {
+		return nil, fmt.Errorf("file resume data of %d forks exceeds the %d fork limit", len(frd.Forks), math.MaxUint16)
+	}
+	b := make([]byte, 0, resumeDataHeaderLen+len(frd.Forks)*forkInfoLen)
+	b = append(b, resumeDataFormat...)
+	b = binary.BigEndian.AppendUint16(b, 1) // version
+	b = append(b, make([]byte, 34)...)      // reserved
+	b = binary.BigEndian.AppendUint16(b, uint16(len(frd.Forks)))
+	for _, f := range frd.Forks {
+		var err error
+		if b, err = appendFourCC(b, "fork type", f.Fork); err != nil {
+			return nil, err
+		}
+		b = binary.BigEndian.AppendUint32(b, f.Offset)
+		b = append(b, make([]byte, 8)...) // reserved
+	}
+	return b, nil
+}
+
+// UnmarshalBinary decodes resume data, replacing any forks frd held.
 func (frd *FileResumeData) UnmarshalBinary(b []byte) error {
 	if len(b) < resumeDataHeaderLen {
 		return fmt.Errorf("file resume data too short: %d bytes, need at least %d", len(b), resumeDataHeaderLen)
 	}
 
-	frd.Format = [4]byte{b[0], b[1], b[2], b[3]}
-	frd.Version = [2]byte{b[4], b[5]}
-	frd.ForkCount = [2]byte{b[40], b[41]}
-
-	forkCount := int(frd.ForkCount[1])
+	forkCount := int(binary.BigEndian.Uint16(b[40:42]))
 	if need := resumeDataHeaderLen + forkCount*forkInfoLen; len(b) < need {
 		return fmt.Errorf("file resume data truncated: %d bytes, need %d for %d forks", len(b), need, forkCount)
 	}
 
-	for i := 0; i < forkCount; i++ {
-		var fil ForkInfoList
-		start := resumeDataHeaderLen + i*forkInfoLen
-		end := start + forkInfoLen
-
-		r := bytes.NewReader(b[start:end])
-		if err := binary.Read(r, binary.BigEndian, &fil); err != nil {
-			return err
-		}
-
-		frd.ForkInfoList = append(frd.ForkInfoList, fil)
+	var forks []ForkInfo
+	if forkCount > 0 {
+		forks = make([]ForkInfo, forkCount)
 	}
-
+	for i := range forks {
+		entry := b[resumeDataHeaderLen+i*forkInfoLen:]
+		forks[i] = ForkInfo{
+			Fork:   fourCC(entry[0:4]),
+			Offset: binary.BigEndian.Uint32(entry[4:8]),
+		}
+	}
+	frd.Forks = forks
 	return nil
 }

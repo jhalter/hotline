@@ -142,7 +142,7 @@ func (rw *readWriteBuffer) Write(p []byte) (int, error) {
 	return rw.output.Write(p)
 }
 
-func TestPerformHandshake(t *testing.T) {
+func TestAcceptHandshake(t *testing.T) {
 	tests := []struct {
 		name           string
 		input          []byte
@@ -208,7 +208,7 @@ func TestPerformHandshake(t *testing.T) {
 				output: outputBuffer,
 			}
 
-			err := PerformHandshake(rw)
+			err := AcceptHandshake(rw)
 
 			if tt.expectedError != "" {
 				if err == nil || err.Error() != tt.expectedError {
@@ -227,16 +227,16 @@ func TestPerformHandshake(t *testing.T) {
 	}
 }
 
-func TestPerformHandshakeFragmentedReads(t *testing.T) {
+func TestAcceptHandshakeFragmentedReads(t *testing.T) {
 	var output bytes.Buffer
 	rw := struct {
 		io.Reader
 		io.Writer
-	}{iotest.OneByteReader(bytes.NewReader(ClientHandshake)), &output}
-	if err := PerformHandshake(rw); err != nil {
+	}{iotest.OneByteReader(bytes.NewReader([]byte(ClientHandshake))), &output}
+	if err := AcceptHandshake(rw); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(output.Bytes(), ServerHandshake) {
+	if output.String() != ServerHandshake {
 		t.Fatalf("unexpected handshake response: %x", output.Bytes())
 	}
 }

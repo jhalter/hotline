@@ -1,14 +1,14 @@
-# go-hotline
+# hotline
 
 A Go implementation of the [Hotline](https://en.wikipedia.org/wiki/Hotline_Communications) wire
 protocol, extracted from the [Mobius](https://github.com/jhalter/mobius) server.
 
 ```
-go get github.com/jhalter/go-hotline
+go get github.com/jhalter/hotline
 ```
 
 ```go
-import "github.com/jhalter/go-hotline" // package hotline
+import "github.com/jhalter/hotline"
 ```
 
 ## Packages
@@ -16,32 +16,104 @@ import "github.com/jhalter/go-hotline" // package hotline
 | Package | Contents |
 |---|---|
 | `hotline` | Transactions and fields, the session handshake, file transfer framing (flattened file objects, file headers, resume data), threaded news structures, tracker listings and registration, and a client. |
-| `hotline/hotlinetest` | Reference implementations of the server side of folder transfers, for testing clients without a full server, in the spirit of `net/http/httptest`. |
+| `hotlinetest` | Reference implementations of the server side of folder transfers, for testing clients without a full server, in the spirit of `net/http/httptest`. |
 
-The `hotline` package depends only on the standard library and `golang.org/x/text`. It contains
-no server policy: accounts, permissions, file storage and the session engine belong to the server
-built on it. [Mobius](https://github.com/jhalter/mobius) is one such server, and
-[mobius-hotline-client](https://github.com/jhalter/mobius-hotline-client) is a client.
+The `hotline` package depends only on the standard library. It contains no server policy:
+accounts, permissions, file storage, the checks a server applies to client-supplied file paths, and
+the session engine belong to the server built on it.
 
-## Example
+## Examples
+
+### Server
+
+The package has the protocol, not a server: this one accepts any login, replies to every request
+with an empty reply, and echoes chat back to the client that sent it.
 
 ```go
-c := hotline.NewClient("guest", slog.Default())
-c.HandleFunc(hotline.TranChatMsg, func(ctx context.Context, c *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
-	fmt.Println(string(t.GetField(hotline.FieldData).Data))
-	return nil, nil
-})
-ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-defer cancel()
-if err := c.Connect(ctx, "localhost:5500", hotline.GuestAccount, ""); err != nil {
-	log.Fatal(err)
+func main() {
+	ln, err := net.Listen("tcp", ":5500")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			log.Fatal(err)
+		}
+		go serve(conn)
+	}
 }
-log.Fatal(c.HandleTransactions(context.Background()))
+
+func serve(conn net.Conn) {
+	defer conn.Close()
+	if err := hotline.AcceptHandshake(conn); err != nil {
+		return
+	}
+	for {
+		t, err := hotline.ReadTransaction(conn)
+		if err != nil {
+			return
+		}
+		out := hotline.Transaction{IsReply: true, ID: t.ID}
+		if t.Type == hotline.TranChatSend {
+			out = hotline.NewTransaction(hotline.TranChatMsg, hotline.NewField(hotline.FieldData, t.Field(hotline.FieldData).Data))
+		}
+		b, err := out.MarshalBinary()
+		if err != nil {
+			return
+		}
+		if _, err := conn.Write(b); err != nil {
+			return
+		}
+	}
+}
 ```
 
-`Client`'s exported fields are configuration: `Username`, `IconID`, `Logger` (a `*slog.Logger`),
-`DialContext` (for TLS or a proxy) and `KeepAlive`. Wire types implement
+### Client
+
+This client logs in as a guest, says hello and prints the chat it receives. Against the server
+above, it prints `hello`.
+
+```go
+func main() {
+	ctx := context.Background()
+	c, err := hotline.Dial(ctx, "localhost:5500", hotline.Config{Login: hotline.GuestAccount, Username: "guest"})
+	if err != nil {
+		log.Fatal(err) // a refused login is a *hotline.ReplyError
+	}
+	defer c.Close()
+
+	c.HandleFunc(hotline.TranChatMsg, func(ctx context.Context, c *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
+		fmt.Println(string(t.Field(hotline.FieldData).Data))
+		return nil, nil
+	})
+	if err := c.Send(ctx, hotline.NewTransaction(hotline.TranChatSend, hotline.NewField(hotline.FieldData, []byte("hello")))); err != nil {
+		log.Fatal(err)
+	}
+	log.Fatal(c.Serve(ctx)) // Serve returns when the connection closes
+}
+```
+
+A `Client` is one logged-in connection. `Dial` connects and logs in; `NewClient` does the same on
+a connection you already have, such as a TLS one. `Serve` reads from the server: `Do` sends a
+request and waits for its reply, and other transactions go to the handlers registered with
+`HandleFunc`. Requests
+get IDs counting up from 1. The client sends no keepalives of its own. Wire types implement
 `encoding.BinaryMarshaler` and `encoding.BinaryUnmarshaler`.
+
+`hotlinetest.ServeLogin` plays a server's side of the login, for testing clients over a
+`net.Pipe`.
+
+## Used by
+
+For fuller examples than the ones above, see the two programs built on this package:
+
+- [Mobius](https://github.com/jhalter/mobius), a Hotline server. It builds its session engine,
+  accounts, file storage and file transfers on the package's handshake, transactions, access
+  bitmaps, flattened file objects, threaded news and tracker registration.
+- [mobius-hotline-client](https://github.com/jhalter/mobius-hotline-client), a terminal Hotline
+  client. It uses `Client` for its server sessions, and the package's file lists, folder transfer
+  framing, threaded news and tracker listings.
 
 ## Protocol reference
 

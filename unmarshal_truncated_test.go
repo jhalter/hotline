@@ -11,10 +11,14 @@ import (
 // TestUnmarshalBinary_Truncated checks that decoders reject every prefix of a valid encoding
 // that ends inside a fixed field or a length-prefixed value, instead of panicking.
 func TestUnmarshalBinary_Truncated(t *testing.T) {
-	user := User{ID: [2]byte{0, 1}, Icon: []byte{0, 2}, Flags: []byte{0, 0}, Name: "alice"}
+	user := User{ID: 1, Icon: 2, Flags: 0, Name: "alice"}
 	file := FileNameWithInfo{Name: []byte("readme.txt")}
-	file.NameSize = [2]byte{0, 10}
-	articles := NewsArtListData{ID: [4]byte{1}, Name: []byte("n"), Description: []byte("d"), NewsArtList: []byte{}}
+	articles := NewsArtListData{ID: 1, Name: "n", Description: "d", Articles: []NewsArtList{{ID: 2, Title: "t", Poster: "p", ArticleSize: 3}}}
+	article := NewsArtList{ID: 2, Title: "t", Poster: "p", ArticleSize: 3}
+	path := NewFilePath("a", "bc")
+	header := FileHeader{Path: NewFilePath("a", "bc")}
+	resume := FileResumeData{Forks: []ForkInfo{{Fork: ForkTypeDATA, Offset: 1}}}
+	forkHeader := FlatFileForkHeader{ForkType: ForkTypeDATA, DataSize: 1}
 	category := NewsCategoryListData15{Type: NewsCategory, Name: "General"}
 
 	tests := []struct {
@@ -26,6 +30,11 @@ func TestUnmarshalBinary_Truncated(t *testing.T) {
 		{"FileNameWithInfo", file, func() encoding.BinaryUnmarshaler { return &FileNameWithInfo{} }},
 		{"NewsArtListData", articles, func() encoding.BinaryUnmarshaler { return &NewsArtListData{} }},
 		{"NewsCategoryListData15", category, func() encoding.BinaryUnmarshaler { return &NewsCategoryListData15{} }},
+		{"NewsArtList", article, func() encoding.BinaryUnmarshaler { return &NewsArtList{} }},
+		{"FilePath", path, func() encoding.BinaryUnmarshaler { return &FilePath{} }},
+		{"FileHeader", header, func() encoding.BinaryUnmarshaler { return &FileHeader{} }},
+		{"FileResumeData", resume, func() encoding.BinaryUnmarshaler { return &FileResumeData{} }},
+		{"FlatFileForkHeader", forkHeader, func() encoding.BinaryUnmarshaler { return &FlatFileForkHeader{} }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -33,6 +42,9 @@ func TestUnmarshalBinary_Truncated(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, tt.decoder().UnmarshalBinary(b), "the full encoding decodes")
 			for cut := range len(b) {
+				if cut == 0 && tt.name == "FilePath" {
+					continue // no bytes at all is the root folder
+				}
 				assert.NotPanics(t, func() {
 					assert.Error(t, tt.decoder().UnmarshalBinary(b[:cut]), "prefix of %d of %d bytes", cut, len(b))
 				})
@@ -53,9 +65,9 @@ func TestServerRecord_UnmarshalBinary(t *testing.T) {
 	var s ServerRecord
 	require.NoError(t, s.UnmarshalBinary(b))
 	assert.Equal(t, "10.0.0.1:5500", s.Addr())
-	assert.Equal(t, [2]byte{0x15, 0x7d}, s.TLSPort)
-	assert.Equal(t, []byte("name"), s.Name)
-	assert.Equal(t, []byte("desc"), s.Description)
+	assert.Equal(t, uint16(0x157d), s.TLSPort)
+	assert.Equal(t, "name", s.Name)
+	assert.Equal(t, "desc", s.Description)
 
 	for cut := range len(b) {
 		assert.NotPanics(t, func() {
@@ -73,19 +85,18 @@ func TestUnmarshalBinary_DoesNotAliasInput(t *testing.T) {
 	}
 
 	t.Run("User", func(t *testing.T) {
-		b, err := User{ID: [2]byte{0, 1}, Icon: []byte{0, 2}, Flags: []byte{0, 3}, Name: "alice"}.MarshalBinary()
+		b, err := User{ID: 1, Icon: 2, Flags: 3, Name: "alice"}.MarshalBinary()
 		require.NoError(t, err)
 		var u User
 		require.NoError(t, u.UnmarshalBinary(b))
 		scribble(b)
-		assert.Equal(t, []byte{0, 2}, u.Icon)
-		assert.Equal(t, []byte{0, 3}, u.Flags)
+		assert.Equal(t, uint16(2), u.Icon)
+		assert.Equal(t, UserFlags(3), u.Flags)
 		assert.Equal(t, "alice", u.Name)
 	})
 
 	t.Run("FileNameWithInfo", func(t *testing.T) {
 		in := FileNameWithInfo{Name: []byte("file.txt")}
-		in.NameSize = [2]byte{0, 8}
 		b, err := in.MarshalBinary()
 		require.NoError(t, err)
 		var f FileNameWithInfo
@@ -107,8 +118,8 @@ func TestUnmarshalBinary_DoesNotAliasInput(t *testing.T) {
 		var s ServerRecord
 		require.NoError(t, s.UnmarshalBinary(b))
 		scribble(b)
-		assert.Equal(t, []byte("hi"), s.Name)
-		assert.Equal(t, []byte("yo"), s.Description)
+		assert.Equal(t, "hi", s.Name)
+		assert.Equal(t, "yo", s.Description)
 	})
 }
 

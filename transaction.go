@@ -1,90 +1,86 @@
 package hotline
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"math/rand"
-	"slices"
+	"math"
 )
 
-type TranType [2]byte
+// TranType identifies the operation a transaction requests.
+type TranType uint16
 
-var (
-	TranError                = TranType{0x00, 0x00} // 0
-	TranGetMsgs              = TranType{0x00, 0x65} // 101
-	TranNewMsg               = TranType{0x00, 0x66} // 102
-	TranOldPostNews          = TranType{0x00, 0x67} // 103
-	TranServerMsg            = TranType{0x00, 0x68} // 104
-	TranChatSend             = TranType{0x00, 0x69} // 105
-	TranChatMsg              = TranType{0x00, 0x6A} // 106
-	TranLogin                = TranType{0x00, 0x6B} // 107
-	TranSendInstantMsg       = TranType{0x00, 0x6C} // 108
-	TranShowAgreement        = TranType{0x00, 0x6D} // 109
-	TranDisconnectUser       = TranType{0x00, 0x6E} // 110
-	TranDisconnectMsg        = TranType{0x00, 0x6F} // 111
-	TranInviteNewChat        = TranType{0x00, 0x70} // 112
-	TranInviteToChat         = TranType{0x00, 0x71} // 113
-	TranRejectChatInvite     = TranType{0x00, 0x72} // 114
-	TranJoinChat             = TranType{0x00, 0x73} // 115
-	TranLeaveChat            = TranType{0x00, 0x74} // 116
-	TranNotifyChatChangeUser = TranType{0x00, 0x75} // 117
-	TranNotifyChatDeleteUser = TranType{0x00, 0x76} // 118
-	TranNotifyChatSubject    = TranType{0x00, 0x77} // 119
-	TranSetChatSubject       = TranType{0x00, 0x78} // 120
-	TranAgreed               = TranType{0x00, 0x79} // 121
-	TranServerBanner         = TranType{0x00, 0x7A} // 122
-	TranGetFileNameList      = TranType{0x00, 0xC8} // 200
-	TranDownloadFile         = TranType{0x00, 0xCA} // 202
-	TranUploadFile           = TranType{0x00, 0xCB} // 203
-	TranNewFolder            = TranType{0x00, 0xCD} // 205
-	TranDeleteFile           = TranType{0x00, 0xCC} // 204
-	TranGetFileInfo          = TranType{0x00, 0xCE} // 206
-	TranSetFileInfo          = TranType{0x00, 0xCF} // 207
-	TranMoveFile             = TranType{0x00, 0xD0} // 208
-	TranMakeFileAlias        = TranType{0x00, 0xD1} // 209
-	TranDownloadFldr         = TranType{0x00, 0xD2} // 210
-	TranDownloadInfo         = TranType{0x00, 0xD3} // 211
-	TranDownloadBanner       = TranType{0x00, 0xD4} // 212
-	TranUploadFldr           = TranType{0x00, 0xD5} // 213
-	TranGetUserNameList      = TranType{0x01, 0x2C} // 300
-	TranNotifyChangeUser     = TranType{0x01, 0x2D} // 301
-	TranNotifyDeleteUser     = TranType{0x01, 0x2E} // 302
-	TranGetClientInfoText    = TranType{0x01, 0x2F} // 303
-	TranSetClientUserInfo    = TranType{0x01, 0x30} // 304
-	TranListUsers            = TranType{0x01, 0x5C} // 348
-	TranUpdateUser           = TranType{0x01, 0x5D} // 349
-	TranNewUser              = TranType{0x01, 0x5E} // 350
-	TranDeleteUser           = TranType{0x01, 0x5F} // 351
-	TranGetUser              = TranType{0x01, 0x60} // 352
-	TranSetUser              = TranType{0x01, 0x61} // 353
-	TranUserAccess           = TranType{0x01, 0x62} // 354
-	TranUserBroadcast        = TranType{0x01, 0x63} // 355
-	TranGetNewsCatNameList   = TranType{0x01, 0x72} // 370
-	TranGetNewsArtNameList   = TranType{0x01, 0x73} // 371
-	TranDelNewsItem          = TranType{0x01, 0x7C} // 380
-	TranNewNewsFldr          = TranType{0x01, 0x7D} // 381
-	TranNewNewsCat           = TranType{0x01, 0x7E} // 382
-	TranGetNewsArtData       = TranType{0x01, 0x90} // 400
-	TranPostNewsArt          = TranType{0x01, 0x9A} // 410
-	TranDelNewsArt           = TranType{0x01, 0x9B} // 411
-	TranKeepAlive            = TranType{0x01, 0xF4} // 500
+// Transaction types from the Hotline 1.9 protocol.
+const (
+	TranError                TranType = 0
+	TranGetMsgs              TranType = 101
+	TranNewMsg               TranType = 102
+	TranOldPostNews          TranType = 103
+	TranServerMsg            TranType = 104
+	TranChatSend             TranType = 105
+	TranChatMsg              TranType = 106
+	TranLogin                TranType = 107
+	TranSendInstantMsg       TranType = 108
+	TranShowAgreement        TranType = 109
+	TranDisconnectUser       TranType = 110
+	TranDisconnectMsg        TranType = 111
+	TranInviteNewChat        TranType = 112
+	TranInviteToChat         TranType = 113
+	TranRejectChatInvite     TranType = 114
+	TranJoinChat             TranType = 115
+	TranLeaveChat            TranType = 116
+	TranNotifyChatChangeUser TranType = 117
+	TranNotifyChatDeleteUser TranType = 118
+	TranNotifyChatSubject    TranType = 119
+	TranSetChatSubject       TranType = 120
+	TranAgreed               TranType = 121
+	TranServerBanner         TranType = 122
+	TranGetFileNameList      TranType = 200
+	TranDownloadFile         TranType = 202
+	TranUploadFile           TranType = 203
+	TranNewFolder            TranType = 205
+	TranDeleteFile           TranType = 204
+	TranGetFileInfo          TranType = 206
+	TranSetFileInfo          TranType = 207
+	TranMoveFile             TranType = 208
+	TranMakeFileAlias        TranType = 209
+	TranDownloadFldr         TranType = 210
+	TranDownloadInfo         TranType = 211
+	TranDownloadBanner       TranType = 212
+	TranUploadFldr           TranType = 213
+	TranCancelDownload       TranType = 214 // Undocumented: cancels the sender's download named by FieldRefNum
+	TranGetUserNameList      TranType = 300
+	TranNotifyChangeUser     TranType = 301
+	TranNotifyDeleteUser     TranType = 302
+	TranGetClientInfoText    TranType = 303
+	TranSetClientUserInfo    TranType = 304
+	TranListUsers            TranType = 348
+	TranUpdateUser           TranType = 349
+	TranNewUser              TranType = 350
+	TranDeleteUser           TranType = 351
+	TranGetUser              TranType = 352
+	TranSetUser              TranType = 353
+	TranUserAccess           TranType = 354
+	TranUserBroadcast        TranType = 355
+	TranGetNewsCatNameList   TranType = 370
+	TranGetNewsArtNameList   TranType = 371
+	TranDelNewsItem          TranType = 380
+	TranNewNewsFldr          TranType = 381
+	TranNewNewsCat           TranType = 382
+	TranGetNewsArtData       TranType = 400
+	TranPostNewsArt          TranType = 410
+	TranDelNewsArt           TranType = 411
+	TranKeepAlive            TranType = 500
 )
 
+// Transaction is a request, or a reply to one, made up of fields.
 type Transaction struct {
-	Flags      byte     // Reserved (should be 0)
-	IsReply    byte     // Request (0) or reply (1)
-	Type       TranType // Requested operation (user defined)
-	ID         [4]byte  // Unique transaction ID (must be != 0)
-	ErrorCode  [4]byte  // Used in the reply (user defined, 0 = no error)
-	TotalSize  [4]byte  // Total data size for the fields in this transaction.
-	DataSize   [4]byte  // Size of data in this transaction part. This allows splitting large transactions into smaller parts.
-	ParamCount [2]byte  // Number of the parameters for this transaction
-	Fields     []Field
-
-	ClientID ClientID // Internal identifier for target client
+	Type      TranType // Requested operation. Servers send replies with type 0.
+	ID        uint32   // Chosen by the requester, and repeated in the reply
+	IsReply   bool
+	ErrorCode uint32 // Set in a reply: 0 means no error
+	Fields    []Field
 }
 
 var tranTypeNames = map[TranType]string{
@@ -139,25 +135,22 @@ var tranTypeNames = map[TranType]string{
 	TranUploadFldr:         "Upload folder",
 	TranUserBroadcast:      "Send broadcast",
 	TranDownloadBanner:     "Download banner",
+	TranCancelDownload:     "Cancel download",
 }
 
-// Name returns the human-readable name of the transaction type, or "" if the type is unknown.
-func (t TranType) Name() string {
-	return tranTypeNames[t]
-}
-
-// NewTransaction creates a new Transaction with the specified type, client, and optional fields.
-func NewTransaction(t TranType, clientID ClientID, fields ...Field) Transaction {
-	transaction := Transaction{
-		Type:     t,
-		ClientID: clientID,
-		Fields:   fields,
+// String returns the human-readable name of the transaction type, or "TranType(n)" if the type
+// is unknown.
+func (t TranType) String() string {
+	if name, ok := tranTypeNames[t]; ok {
+		return name
 	}
+	return fmt.Sprintf("TranType(%d)", uint16(t))
+}
 
-	// Give the transaction a random ID.
-	binary.BigEndian.PutUint32(transaction.ID[:], rand.Uint32())
-
-	return transaction
+// NewTransaction returns a request of type t with the given fields and ID 0. A Client gives a
+// request with ID 0 the next of its IDs when it sends it.
+func NewTransaction(t TranType, fields ...Field) Transaction {
+	return Transaction{Type: t, Fields: fields}
 }
 
 // UnmarshalBinary decodes a complete transaction, such as a token from TransactionScanner or the
@@ -165,7 +158,7 @@ func NewTransaction(t TranType, clientID ClientID, fields ...Field) Transaction 
 func (t *Transaction) UnmarshalBinary(p []byte) error {
 	// Make sure we have the minimum number of bytes for a transaction.
 	if len(p) < 22 {
-		return errors.New("buffer too small")
+		return errors.New("transaction shorter than its 22 byte minimum")
 	}
 
 	// Read the total size field.
@@ -175,19 +168,16 @@ func (t *Transaction) UnmarshalBinary(p []byte) error {
 	// The size fields are untrusted network input; reject sizes that fall outside the buffer
 	// rather than letting the field slice below panic.
 	if tranLen < 22 || tranLen > len(p) {
-		return errors.New("invalid transaction size")
+		return errors.New("transaction size field does not fit the data")
 	}
 
 	paramCount := binary.BigEndian.Uint16(p[20:22])
 
-	t.Flags = p[0]
-	t.IsReply = p[1]
-	copy(t.Type[:], p[2:4])
-	copy(t.ID[:], p[4:8])
-	copy(t.ErrorCode[:], p[8:12])
-	copy(t.TotalSize[:], p[12:16])
-	copy(t.DataSize[:], p[16:20])
-	copy(t.ParamCount[:], p[20:22])
+	// p[0] is a reserved flags byte, and p[16:20] repeats the total size.
+	t.IsReply = p[1] == 1
+	t.Type = TranType(binary.BigEndian.Uint16(p[2:4]))
+	t.ID = binary.BigEndian.Uint32(p[4:8])
+	t.ErrorCode = binary.BigEndian.Uint32(p[8:12])
 
 	t.Fields = nil
 	body := p[22:tranLen]
@@ -205,17 +195,21 @@ func (t *Transaction) UnmarshalBinary(p []byte) error {
 
 const tranHeaderLen = 20 // fixed length of transaction fields before the variable length fields
 
-// TransactionFramingError describes a malformed transaction frame. It contains only lengths, never client payloads or credentials.
+// TransactionFramingError describes a malformed transaction frame. It holds only lengths, never
+// the frame's contents, so it is safe to log.
 type TransactionFramingError struct {
-	Reason   string
-	Buffered int
-	Expected int64
+	Reason   string // "truncated_transaction" or "invalid_transaction_size"
+	Buffered int    // Bytes available when the frame was rejected
+	Expected int64  // Bytes the frame needed
 }
 
+// Error describes the frame's problem and its lengths.
 func (e *TransactionFramingError) Error() string {
 	return fmt.Sprintf("%s: buffered %d bytes, expected %d", e.Reason, e.Buffered, e.Expected)
 }
 
+// Unwrap returns io.ErrUnexpectedEOF for a frame cut short by the end of the stream, so that
+// errors.Is detects it, and nil otherwise.
 func (e *TransactionFramingError) Unwrap() error {
 	if e.Reason == "truncated_transaction" {
 		return io.ErrUnexpectedEOF
@@ -223,7 +217,10 @@ func (e *TransactionFramingError) Unwrap() error {
 	return nil
 }
 
-// TransactionScanner implements bufio.SplitFunc for parsing incoming byte slices into complete tokens
+// TransactionScanner is a bufio.SplitFunc that splits a stream into whole transactions, for
+// UnmarshalBinary. It returns a *TransactionFramingError for a frame with an invalid size or one
+// cut short by the end of the stream. It sets no size limit of its own: the scanner's buffer
+// bounds a transaction, or use ReadTransaction, which allows up to MaxTransactionSize.
 func TransactionScanner(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	// The bytes that contain the size of a transaction are from 12:16, so we need at least 16 bytes
 	if len(data) < 16 {
@@ -253,9 +250,9 @@ func TransactionScanner(data []byte, atEOF bool) (advance int, token []byte, err
 
 const minFieldLen = 4
 
-// MaxTransactionSize is the largest transaction body ReadTransaction accepts. It is far above any
-// real transaction (a list of tens of thousands of files is a few MiB) and keeps a hostile size
-// field from forcing a huge allocation.
+// MaxTransactionSize is the largest transaction body ReadTransaction accepts and
+// Transaction.MarshalBinary produces. It is far above any real transaction (a list of tens of
+// thousands of files is a few MiB) and keeps a hostile size field from forcing a huge allocation.
 const MaxTransactionSize = 16 << 20
 
 // ReadTransaction reads the next whole transaction from r and decodes it. Unlike a
@@ -294,55 +291,53 @@ func ReadTransaction(r io.Reader) (*Transaction, error) {
 	return &t, nil
 }
 
-// MarshalBinary encodes the transaction, computing its size and field count from its fields.
+// MarshalBinary encodes the transaction, computing its size and field count from its fields. It
+// returns an error for a transaction this package would refuse to read: one with more than 65,535
+// fields, a field over 65,535 bytes, or a body over MaxTransactionSize.
 func (t Transaction) MarshalBinary() ([]byte, error) {
-	payloadSize := t.Size()
-
-	fieldCount := make([]byte, 2)
-	binary.BigEndian.PutUint16(fieldCount, uint16(len(t.Fields)))
-
-	bbuf := new(bytes.Buffer)
-
-	for _, field := range t.Fields {
-		b, err := field.MarshalBinary()
-		if err != nil {
-			return nil, fmt.Errorf("error encoding field: %w", err)
-		}
-		bbuf.Write(b)
+	if len(t.Fields) > math.MaxUint16 {
+		return nil, fmt.Errorf("transaction has %d fields, more than the %d it can declare", len(t.Fields), math.MaxUint16)
 	}
 
-	buf := slices.Concat(
-		[]byte{t.Flags, t.IsReply},
-		t.Type[:],
-		t.ID[:],
-		t.ErrorCode[:],
-		payloadSize,
-		payloadSize, // this is the dataSize field, but seeming the same as totalSize
-		fieldCount,
-		bbuf.Bytes(),
-	)
+	// The size stays within MaxTransactionSize as it is summed, so it cannot overflow an int.
+	size := 2 // the field count
+	for i, field := range t.Fields {
+		if len(field.Data) > MaxTransactionSize-size-minFieldLen {
+			return nil, fmt.Errorf("transaction body exceeds the %d byte limit at field %d", MaxTransactionSize, i)
+		}
+		size += minFieldLen + len(field.Data)
+	}
+
+	buf := make([]byte, 0, tranHeaderLen+size)
+	var isReply byte
+	if t.IsReply {
+		isReply = 1
+	}
+	buf = append(buf, 0, isReply)
+	buf = binary.BigEndian.AppendUint16(buf, uint16(t.Type))
+	buf = binary.BigEndian.AppendUint32(buf, t.ID)
+	buf = binary.BigEndian.AppendUint32(buf, t.ErrorCode)
+	buf = binary.BigEndian.AppendUint32(buf, uint32(size)) // total size
+	buf = binary.BigEndian.AppendUint32(buf, uint32(size)) // size of this part: transactions are never split
+	buf = binary.BigEndian.AppendUint16(buf, uint16(len(t.Fields)))
+	for i, field := range t.Fields {
+		b, err := field.MarshalBinary()
+		if err != nil {
+			return nil, fmt.Errorf("field %d: %w", i, err)
+		}
+		buf = append(buf, b...)
+	}
 
 	return buf, nil
 }
 
-// Size returns the total size of the transaction payload
-func (t *Transaction) Size() []byte {
-	bs := make([]byte, 4)
-
-	fieldSize := 0
-	for _, field := range t.Fields {
-		fieldSize += len(field.Data) + 4
-	}
-
-	binary.BigEndian.PutUint32(bs, uint32(fieldSize+2))
-
-	return bs
-}
-
-func (t *Transaction) GetField(id FieldType) *Field {
-	for _, field := range t.Fields {
-		if id == field.Type {
-			return &field
+// Field returns the first field of type id. If the transaction has none, it returns an empty
+// field, so the result can be used without a nil check.
+func (t *Transaction) Field(id FieldType) *Field {
+	for i := range t.Fields {
+		if t.Fields[i].Type == id {
+			f := t.Fields[i]
+			return &f
 		}
 	}
 

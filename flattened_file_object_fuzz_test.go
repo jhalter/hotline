@@ -11,15 +11,11 @@ import (
 // information fork, DATA fork header) — the layout that ReadFrom parses off the wire.
 func sampleFFOBytes(t interface{ Fatal(...any) }) []byte {
 	ffo := FlattenedFileObject{
-		FlatFileHeader: FlatFileHeader{
-			Format:    [4]byte{'F', 'I', 'L', 'P'},
-			Version:   [2]byte{0, 1},
-			ForkCount: [2]byte{0, 2},
-		},
-		FlatFileInformationFork: NewFlatFileInformationFork("testfile.txt", [8]byte{}, "TEXT", "TTXT"),
+		ForkCount:               2,
+		FlatFileInformationFork: NewFlatFileInformationFork("testfile.txt", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "TTXT"}),
 		FlatFileDataForkHeader: FlatFileForkHeader{
-			ForkType: [4]byte{'D', 'A', 'T', 'A'},
-			DataSize: [4]byte{0, 0, 0, 5},
+			ForkType: "DATA",
+			DataSize: 5,
 		},
 	}
 	b, err := ffo.MarshalBinary()
@@ -32,7 +28,7 @@ func sampleFFOBytes(t interface{ Fatal(...any) }) []byte {
 // FuzzFlatFileInformationForkUnmarshal feeds raw untrusted bytes to the information fork
 // decoder, which parses the metadata section of client file uploads.
 func FuzzFlatFileInformationForkUnmarshal(f *testing.F) {
-	fork := NewFlatFileInformationFork("testfile.txt", [8]byte{}, "TEXT", "TTXT")
+	fork := NewFlatFileInformationFork("testfile.txt", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "TTXT"})
 	forkBytes, err := fork.MarshalBinary()
 	if err != nil {
 		f.Fatal(err)
@@ -77,9 +73,10 @@ func TestFlattenedFileObject_ReadFrom_RoundTrip(t *testing.T) {
 	_, err := ffo.ReadFrom(bytes.NewReader(sample))
 	require.NoError(t, err)
 
-	require.Equal(t, [4]byte{'F', 'I', 'L', 'P'}, ffo.FlatFileHeader.Format)
+	require.Equal(t, []byte("FILP"), sample[0:4])
+	require.Equal(t, uint16(2), ffo.ForkCount)
 	require.Equal(t, []byte("testfile.txt"), ffo.FlatFileInformationFork.Name)
-	require.Equal(t, ForkType{'D', 'A', 'T', 'A'}, ffo.FlatFileDataForkHeader.ForkType)
+	require.Equal(t, ForkTypeDATA, ffo.FlatFileDataForkHeader.ForkType)
 	require.Equal(t, int64(5), ffo.dataSize())
 }
 

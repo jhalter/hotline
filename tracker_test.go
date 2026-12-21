@@ -2,7 +2,13 @@ package hotline
 
 import (
 	"bytes"
+	"context"
+	"io"
+	"net"
+	"net/netip"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,9 +16,9 @@ import (
 
 func TestTrackerRegistration_Payload(t *testing.T) {
 	type fields struct {
-		Port        [2]byte
-		UserCount   int
-		PassID      [4]byte
+		Port        uint16
+		UserCount   uint16
+		PassID      uint32
 		Name        string
 		Description string
 	}
@@ -24,9 +30,9 @@ func TestTrackerRegistration_Payload(t *testing.T) {
 		{
 			name: "returns expected payload bytes",
 			fields: fields{
-				Port:        [2]byte{0x00, 0x10},
+				Port:        16,
 				UserCount:   2,
-				PassID:      [4]byte{0x00, 0x00, 0x00, 0x01},
+				PassID:      1,
 				Name:        "Test Serv",
 				Description: "Fooz",
 			},
@@ -54,9 +60,9 @@ func TestTrackerRegistration_Payload(t *testing.T) {
 				Description: tt.fields.Description,
 			}
 
-			if got, _ := tr.MarshalBinary(); !assert.Equal(t, tt.want, got) {
-				t.Errorf("Read() = %v, want %v", got, tt.want)
-			}
+			got, err := tr.MarshalBinary()
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -80,7 +86,7 @@ func (m *mockConn) Close() error {
 	return nil
 }
 
-func TestGetListing(t *testing.T) {
+func TestTrackerListing(t *testing.T) {
 	tests := []struct {
 		name       string
 		mockConn   *mockConn
@@ -123,24 +129,20 @@ func TestGetListing(t *testing.T) {
 			wantErr: false,
 			wantResult: []ServerRecord{
 				{
-					IPAddr:          [4]byte{192, 168, 1, 1},
-					Port:            [2]byte{0x1F, 0x90},
-					NumUsers:        [2]byte{0x00, 0x10},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        4,
-					Name:            []byte("Serv"),
-					DescriptionSize: 11,
-					Description:     []byte("My Server 1"),
+					IP:          netip.AddrFrom4([4]byte{192, 168, 1, 1}),
+					Port:        8080,
+					NumUsers:    16,
+					TLSPort:     0,
+					Name:        "Serv",
+					Description: "My Server 1",
 				},
 				{
-					IPAddr:          [4]byte{10, 0, 0, 1},
-					Port:            [2]byte{0x1F, 0x91},
-					NumUsers:        [2]byte{0x00, 0x05},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        4,
-					Name:            []byte("Serv"),
-					DescriptionSize: 11,
-					Description:     []byte("My Server 2"),
+					IP:          netip.AddrFrom4([4]byte{10, 0, 0, 1}),
+					Port:        8081,
+					NumUsers:    5,
+					TLSPort:     0,
+					Name:        "Serv",
+					Description: "My Server 2",
 				},
 			},
 		},
@@ -250,34 +252,28 @@ func TestGetListing(t *testing.T) {
 			wantErr: false,
 			wantResult: []ServerRecord{
 				{
-					IPAddr:          [4]byte{192, 168, 1, 1},
-					Port:            [2]byte{0x1F, 0x90},
-					NumUsers:        [2]byte{0x00, 0x0A},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        7,
-					Name:            []byte("Server1"),
-					DescriptionSize: 12,
-					Description:     []byte("First batch1"),
+					IP:          netip.AddrFrom4([4]byte{192, 168, 1, 1}),
+					Port:        8080,
+					NumUsers:    10,
+					TLSPort:     0,
+					Name:        "Server1",
+					Description: "First batch1",
 				},
 				{
-					IPAddr:          [4]byte{192, 168, 1, 2},
-					Port:            [2]byte{0x1F, 0x91},
-					NumUsers:        [2]byte{0x00, 0x14},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        7,
-					Name:            []byte("Server2"),
-					DescriptionSize: 12,
-					Description:     []byte("First batch2"),
+					IP:          netip.AddrFrom4([4]byte{192, 168, 1, 2}),
+					Port:        8081,
+					NumUsers:    20,
+					TLSPort:     0,
+					Name:        "Server2",
+					Description: "First batch2",
 				},
 				{
-					IPAddr:          [4]byte{192, 168, 1, 3},
-					Port:            [2]byte{0x1F, 0x92},
-					NumUsers:        [2]byte{0x00, 0x1E},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        7,
-					Name:            []byte("Server3"),
-					DescriptionSize: 13,
-					Description:     []byte("Second batch1"),
+					IP:          netip.AddrFrom4([4]byte{192, 168, 1, 3}),
+					Port:        8082,
+					NumUsers:    30,
+					TLSPort:     0,
+					Name:        "Server3",
+					Description: "Second batch1",
 				},
 			},
 		},
@@ -345,44 +341,36 @@ func TestGetListing(t *testing.T) {
 			wantErr: false,
 			wantResult: []ServerRecord{
 				{
-					IPAddr:          [4]byte{192, 168, 1, 1},
-					Port:            [2]byte{0x15, 0x7c},
-					NumUsers:        [2]byte{0x00, 0x01},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        1,
-					Name:            []byte("A"),
-					DescriptionSize: 1,
-					Description:     []byte("1"),
+					IP:          netip.AddrFrom4([4]byte{192, 168, 1, 1}),
+					Port:        5500,
+					NumUsers:    1,
+					TLSPort:     0,
+					Name:        "A",
+					Description: "1",
 				},
 				{
-					IPAddr:          [4]byte{192, 168, 1, 2},
-					Port:            [2]byte{0x15, 0x7c},
-					NumUsers:        [2]byte{0x00, 0x02},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        1,
-					Name:            []byte("B"),
-					DescriptionSize: 1,
-					Description:     []byte("2"),
+					IP:          netip.AddrFrom4([4]byte{192, 168, 1, 2}),
+					Port:        5500,
+					NumUsers:    2,
+					TLSPort:     0,
+					Name:        "B",
+					Description: "2",
 				},
 				{
-					IPAddr:          [4]byte{192, 168, 1, 3},
-					Port:            [2]byte{0x15, 0x7c},
-					NumUsers:        [2]byte{0x00, 0x03},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        1,
-					Name:            []byte("C"),
-					DescriptionSize: 1,
-					Description:     []byte("3"),
+					IP:          netip.AddrFrom4([4]byte{192, 168, 1, 3}),
+					Port:        5500,
+					NumUsers:    3,
+					TLSPort:     0,
+					Name:        "C",
+					Description: "3",
 				},
 				{
-					IPAddr:          [4]byte{192, 168, 1, 4},
-					Port:            [2]byte{0x15, 0x7c},
-					NumUsers:        [2]byte{0x00, 0x04},
-					TLSPort:         [2]byte{0x00, 0x00},
-					NameSize:        1,
-					Name:            []byte("D"),
-					DescriptionSize: 1,
-					Description:     []byte("4"),
+					IP:          netip.AddrFrom4([4]byte{192, 168, 1, 4}),
+					Port:        5500,
+					NumUsers:    4,
+					TLSPort:     0,
+					Name:        "D",
+					Description: "4",
 				},
 			},
 		},
@@ -437,7 +425,8 @@ func TestGetListing(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := GetListing(tt.mockConn)
+			got, err := TrackerListing(tt.mockConn)
+			assert.False(t, tt.mockConn.closed, "the caller closes the connection")
 			if tt.wantErr {
 				require.Error(t, err)
 			} else {
@@ -446,4 +435,80 @@ func TestGetListing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTrackerListing_sendsRequest(t *testing.T) {
+	conn := &mockConn{readBuffer: &bytes.Buffer{}, writeBuffer: &bytes.Buffer{}}
+	_, _ = TrackerListing(conn)
+	assert.Equal(t, []byte{'H', 'T', 'R', 'K', 0x00, 0x01}, conn.writeBuffer.Bytes())
+}
+
+func TestTrackerRegistration_MarshalBinary_allFields(t *testing.T) {
+	tr := TrackerRegistration{
+		Port:        5500,
+		UserCount:   0x0102,
+		TLSPort:     5600,
+		PassID:      0x0a0b0c0d,
+		Name:        "N",
+		Description: "D",
+		Password:    "pw",
+	}
+	got, err := tr.MarshalBinary()
+	require.NoError(t, err)
+	assert.Equal(t, []byte{
+		0x00, 0x01,
+		0x15, 0x7c,
+		0x01, 0x02,
+		0x15, 0xe0,
+		0x0a, 0x0b, 0x0c, 0x0d,
+		0x01, 'N',
+		0x01, 'D',
+		0x02, 'p', 'w',
+	}, got)
+}
+
+func TestTrackerRegistration_MarshalBinary_limits(t *testing.T) {
+	long := strings.Repeat("x", 256)
+	for what, tr := range map[string]TrackerRegistration{
+		"name":        {Name: long},
+		"description": {Description: long},
+		"password":    {Password: long},
+	} {
+		_, err := tr.MarshalBinary()
+		require.ErrorContains(t, err, what+" of 256 bytes exceeds the 255 byte limit")
+	}
+	_, err := TrackerRegistration{Name: long[:255], Description: long[:255], Password: long[:255]}.MarshalBinary()
+	require.NoError(t, err)
+}
+
+func TestRegisterWithTracker(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = pc.Close() }()
+
+	tr := TrackerRegistration{Port: 5500, UserCount: 3, PassID: 7, Name: "Server", Description: "Desc"}
+	require.NoError(t, RegisterWithTracker(context.Background(), pc.LocalAddr().String(), tr))
+
+	require.NoError(t, pc.SetReadDeadline(time.Now().Add(5*time.Second)))
+	buf := make([]byte, 1024)
+	n, _, err := pc.ReadFrom(buf)
+	require.NoError(t, err)
+	want, err := tr.MarshalBinary()
+	require.NoError(t, err)
+	assert.Equal(t, want, buf[:n])
+}
+
+func TestRegisterWithTracker_errors(t *testing.T) {
+	err := RegisterWithTracker(context.Background(), "127.0.0.1:1", TrackerRegistration{Name: strings.Repeat("x", 256)})
+	require.ErrorContains(t, err, "exceeds the 255 byte limit", "nothing is sent for a registration that cannot be encoded")
+
+	err = RegisterWithTracker(context.Background(), "no port", TrackerRegistration{})
+	require.ErrorContains(t, err, "dial tracker")
+}
+
+// A reply cut short inside a header reports io.ErrUnexpectedEOF, as io.ReadFull does.
+func TestTrackerListing_truncatedHeader(t *testing.T) {
+	conn := &mockConn{readBuffer: bytes.NewBuffer([]byte{'H', 'T'}), writeBuffer: &bytes.Buffer{}}
+	_, err := TrackerListing(conn)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }

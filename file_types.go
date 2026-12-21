@@ -5,12 +5,14 @@ import (
 	"strings"
 )
 
+// FileType is a Mac file's type and creator codes.
 type FileType struct {
-	TypeCode    string // 4 byte type code used in file transfers
-	CreatorCode string // 4 byte creator code used in file transfers
+	TypeCode    FourCC
+	CreatorCode FourCC
 }
 
-var DefaultFileType = FileType{
+// defaultFileType is the type of a file whose name has no known extension: a text file.
+var defaultFileType = FileType{
 	TypeCode:    "TEXT",
 	CreatorCode: "TTXT",
 }
@@ -71,7 +73,7 @@ var fileTypes = map[string]FileType{
 }
 
 // A small number of type codes are displayed in the GetInfo window with a friendly name instead of the 4 letter code
-var friendlyCreatorNames = map[string]string{
+var friendlyCreatorNames = map[FourCC]string{
 	"APPL": "Application Program",
 	"HTbm": "Hotline Bookmark",
 	"fldr": "Folder",
@@ -82,11 +84,13 @@ var friendlyCreatorNames = map[string]string{
 	"HTLC": "Hotline",
 }
 
+// FileTypeFromFilename returns the Mac file type for a file name's extension, or the type of a
+// text file, TEXT/TTXT, for a name without a known extension.
 func FileTypeFromFilename(filename string) FileType {
 	fileExt := strings.ToLower(filepath.Ext(filename))
 	ft, ok := fileTypes[fileExt]
 	if ok {
 		return ft
 	}
-	return DefaultFileType
+	return defaultFileType
 }

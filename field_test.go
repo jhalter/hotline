@@ -1,16 +1,16 @@
 package hotline
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
+	"io"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestHello(t *testing.T) {
-
-}
 
 func Test_fieldScanner(t *testing.T) {
 	type args struct {
@@ -89,6 +89,27 @@ func Test_fieldScanner(t *testing.T) {
 			},
 			wantErr: assert.NoError,
 		},
+		{
+			name:        "when the input ends inside a field's header",
+			args:        args{data: []byte{0, 1, 0}, in1: true},
+			wantAdvance: 0,
+			wantToken:   nil,
+			wantErr:     unexpectedEOF,
+		},
+		{
+			name:        "when the input ends inside a field's data",
+			args:        args{data: []byte{0, 1, 0, 4, 0, 0}, in1: true},
+			wantAdvance: 0,
+			wantToken:   nil,
+			wantErr:     unexpectedEOF,
+		},
+		{
+			name:        "when the input ends with no data left",
+			args:        args{data: []byte{}, in1: true},
+			wantAdvance: 0,
+			wantToken:   nil,
+			wantErr:     assert.NoError,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -104,9 +125,8 @@ func Test_fieldScanner(t *testing.T) {
 
 func TestField_MarshalBinary(t *testing.T) {
 	f := Field{
-		Type:      FieldType{0x00, 0x62},
-		FieldSize: [2]byte{0x00, 0x04},
-		Data:      []byte("hai!"),
+		Type: FieldType(0x62),
+		Data: []byte("hai!"),
 	}
 	want := []byte{
 		0x00, 0x62,
@@ -258,4 +278,38 @@ func TestField_DecodeNewsPath(t *testing.T) {
 			assert.Equalf(t, tt.want, got, "DecodeNewsPath()")
 		})
 	}
+}
+
+// unexpectedEOF asserts that err wraps io.ErrUnexpectedEOF.
+func unexpectedEOF(t assert.TestingT, err error, msgAndArgs ...interface{}) bool {
+	return assert.ErrorIs(t, err, io.ErrUnexpectedEOF, msgAndArgs...)
+}
+
+// TestFieldScannerReportsTruncatedFieldThroughScanner checks that a bufio.Scanner using
+// FieldScanner stops with an error, instead of dropping a cut-short field.
+func TestFieldScannerReportsTruncatedFieldThroughScanner(t *testing.T) {
+	scanner := bufio.NewScanner(bytes.NewReader([]byte{0, 1, 0, 2, 'h', 'i', 0, 2, 0, 9, 'x'}))
+	scanner.Split(FieldScanner)
+
+	require.True(t, scanner.Scan())
+	assert.Equal(t, []byte{0, 1, 0, 2, 'h', 'i'}, scanner.Bytes())
+	assert.False(t, scanner.Scan())
+	assert.ErrorIs(t, scanner.Err(), io.ErrUnexpectedEOF)
+}
+
+// A news path declaring more items than its bytes can hold is refused without allocating for the
+// count it declares.
+func TestField_DecodeNewsPathAllocatesForTheBytesPresent(t *testing.T) {
+	f := NewField(FieldNewsPath, []byte{0xff, 0xff})
+	_, err := f.DecodeNewsPath()
+	require.Error(t, err)
+
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	before := stats.TotalAlloc
+	for range 10 {
+		_, _ = f.DecodeNewsPath()
+	}
+	runtime.ReadMemStats(&stats)
+	assert.Less(t, (stats.TotalAlloc-before)/10, uint64(64<<10), "bytes allocated per decode")
 }

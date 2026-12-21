@@ -6,103 +6,104 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"slices"
+	"io"
+	"math"
 )
 
-// FieldType represents a Hotline protocol field type identifier
-type FieldType [2]byte
+// FieldType identifies what a field holds.
+type FieldType uint16
 
-// List of Hotline protocol field types taken from the official 1.9 protocol document
-var (
-	FieldError               = FieldType{0x00, 0x64} // 100
-	FieldData                = FieldType{0x00, 0x65} // 101
-	FieldUserName            = FieldType{0x00, 0x66} // 102
-	FieldUserID              = FieldType{0x00, 0x67} // 103
-	FieldUserIconID          = FieldType{0x00, 0x68} // 104
-	FieldUserLogin           = FieldType{0x00, 0x69} // 105
-	FieldUserPassword        = FieldType{0x00, 0x6A} // 106
-	FieldRefNum              = FieldType{0x00, 0x6B} // 107
-	FieldTransferSize        = FieldType{0x00, 0x6C} // 108
-	FieldChatOptions         = FieldType{0x00, 0x6D} // 109
-	FieldUserAccess          = FieldType{0x00, 0x6E} // 110
-	FieldUserFlags           = FieldType{0x00, 0x70} // 112
-	FieldOptions             = FieldType{0x00, 0x71} // 113
-	FieldChatID              = FieldType{0x00, 0x72} // 114
-	FieldChatSubject         = FieldType{0x00, 0x73} // 115
-	FieldWaitingCount        = FieldType{0x00, 0x74} // 116
-	FieldBannerType          = FieldType{0x00, 0x98} // 152
-	FieldNoServerAgreement   = FieldType{0x00, 0x9A} // 154
-	FieldVersion             = FieldType{0x00, 0xA0} // 160
-	FieldCommunityBannerID   = FieldType{0x00, 0xA1} // 161
-	FieldServerName          = FieldType{0x00, 0xA2} // 162
-	FieldFileNameWithInfo    = FieldType{0x00, 0xC8} // 200
-	FieldFileName            = FieldType{0x00, 0xC9} // 201
-	FieldFilePath            = FieldType{0x00, 0xCA} // 202
-	FieldFileResumeData      = FieldType{0x00, 0xCB} // 203
-	FieldFileTransferOptions = FieldType{0x00, 0xCC} // 204
-	FieldFileTypeString      = FieldType{0x00, 0xCD} // 205
-	FieldFileCreatorString   = FieldType{0x00, 0xCE} // 206
-	FieldFileSize            = FieldType{0x00, 0xCF} // 207
-	FieldFileCreateDate      = FieldType{0x00, 0xD0} // 208
-	FieldFileModifyDate      = FieldType{0x00, 0xD1} // 209
-	FieldFileComment         = FieldType{0x00, 0xD2} // 210
-	FieldFileNewName         = FieldType{0x00, 0xD3} // 211
-	FieldFileNewPath         = FieldType{0x00, 0xD4} // 212
-	FieldFileType            = FieldType{0x00, 0xD5} // 213
-	FieldQuotingMsg          = FieldType{0x00, 0xD6} // 214
-	FieldAutomaticResponse   = FieldType{0x00, 0xD7} // 215
-	FieldFolderItemCount     = FieldType{0x00, 0xDC} // 220
-	FieldUsernameWithInfo    = FieldType{0x01, 0x2C} // 300
-	FieldNewsArtListData     = FieldType{0x01, 0x41} // 321
-	FieldNewsCatName         = FieldType{0x01, 0x42} // 322
-	FieldNewsCatListData15   = FieldType{0x01, 0x43} // 323
-	FieldNewsPath            = FieldType{0x01, 0x45} // 325
-	FieldNewsArtID           = FieldType{0x01, 0x46} // 326
-	FieldNewsArtDataFlav     = FieldType{0x01, 0x47} // 327
-	FieldNewsArtTitle        = FieldType{0x01, 0x48} // 328
-	FieldNewsArtPoster       = FieldType{0x01, 0x49} // 329
-	FieldNewsArtDate         = FieldType{0x01, 0x4A} // 330
-	FieldNewsArtPrevArt      = FieldType{0x01, 0x4B} // 331
-	FieldNewsArtNextArt      = FieldType{0x01, 0x4C} // 332
-	FieldNewsArtData         = FieldType{0x01, 0x4D} // 333
-	FieldNewsArtParentArt    = FieldType{0x01, 0x4F} // 335
-	FieldNewsArt1stChildArt  = FieldType{0x01, 0x50} // 336
-	FieldNewsArtRecurseDel   = FieldType{0x01, 0x51} // 337
-
-	// These fields are documented, but seemingly unused.
-	// FieldUserAlias           = FieldType{0x00, 0x6F} // 111
-	// FieldNewsArtFlags        = FieldType{0x01, 0x4E} // 334
+// Field types from the Hotline 1.9 protocol.
+const (
+	FieldError               FieldType = 100
+	FieldData                FieldType = 101
+	FieldUserName            FieldType = 102
+	FieldUserID              FieldType = 103
+	FieldUserIconID          FieldType = 104
+	FieldUserLogin           FieldType = 105
+	FieldUserPassword        FieldType = 106
+	FieldRefNum              FieldType = 107
+	FieldTransferSize        FieldType = 108
+	FieldChatOptions         FieldType = 109
+	FieldUserAccess          FieldType = 110
+	FieldUserAlias           FieldType = 111 // An account's alias, up to 64 bytes, on account create and modify
+	FieldUserFlags           FieldType = 112
+	FieldOptions             FieldType = 113
+	FieldChatID              FieldType = 114
+	FieldChatSubject         FieldType = 115
+	FieldWaitingCount        FieldType = 116
+	FieldBannerType          FieldType = 152
+	FieldBannerURL           FieldType = 153 // A URL banner's address, or the link an image banner opens
+	FieldNoServerAgreement   FieldType = 154
+	FieldVersion             FieldType = 160
+	FieldCommunityBannerID   FieldType = 161
+	FieldServerName          FieldType = 162
+	FieldFileNameWithInfo    FieldType = 200
+	FieldFileName            FieldType = 201
+	FieldFilePath            FieldType = 202
+	FieldFileResumeData      FieldType = 203
+	FieldFileTransferOptions FieldType = 204
+	FieldFileTypeString      FieldType = 205
+	FieldFileCreatorString   FieldType = 206
+	FieldFileSize            FieldType = 207
+	FieldFileCreateDate      FieldType = 208
+	FieldFileModifyDate      FieldType = 209
+	FieldFileComment         FieldType = 210
+	FieldFileNewName         FieldType = 211
+	FieldFileNewPath         FieldType = 212
+	FieldFileType            FieldType = 213
+	FieldQuotingMsg          FieldType = 214
+	FieldAutomaticResponse   FieldType = 215
+	FieldFolderItemCount     FieldType = 220
+	FieldUsernameWithInfo    FieldType = 300
+	FieldNewsCatListData     FieldType = 320 // Sent to clients older than 1.5 in place of FieldNewsCatListData15
+	FieldNewsArtListData     FieldType = 321
+	FieldNewsCatName         FieldType = 322
+	FieldNewsCatListData15   FieldType = 323
+	FieldNewsPath            FieldType = 325
+	FieldNewsArtID           FieldType = 326
+	FieldNewsArtDataFlav     FieldType = 327
+	FieldNewsArtTitle        FieldType = 328
+	FieldNewsArtPoster       FieldType = 329
+	FieldNewsArtDate         FieldType = 330
+	FieldNewsArtPrevArt      FieldType = 331
+	FieldNewsArtNextArt      FieldType = 332
+	FieldNewsArtData         FieldType = 333
+	FieldNewsArtFlags        FieldType = 334
+	FieldNewsArtParentArt    FieldType = 335
+	FieldNewsArt1stChildArt  FieldType = 336
+	FieldNewsArtRecurseDel   FieldType = 337
 )
 
+// Field is one typed value in a transaction. Its data is at most 65535 bytes.
 type Field struct {
-	Type      FieldType // Type of field
-	FieldSize [2]byte   // Size of the data field
-	Data      []byte    // Field data
-
+	Type FieldType
+	Data []byte
 }
 
+// NewField returns a field of type fieldType holding a copy of data. The field's data is never
+// nil, even when data is.
 func NewField(fieldType FieldType, data []byte) Field {
-	f := Field{
-		Type: fieldType,
-		Data: make([]byte, len(data)),
-	}
-
-	// Copy instead of assigning to avoid data race when the field is read in another go routine.
-	copy(f.Data, data)
-
-	binary.BigEndian.PutUint16(f.FieldSize[:], uint16(len(data)))
-	return f
+	return Field{Type: fieldType, Data: append([]byte{}, data...)}
 }
 
-// FieldScanner implements bufio.SplitFunc for parsing byte slices into complete tokens
-func FieldScanner(data []byte, _ bool) (advance int, token []byte, err error) {
+// FieldScanner is a bufio.SplitFunc that splits a run of encoded fields, such as the nested
+// fields in the data of TranUpdateUser, into whole fields for Field.UnmarshalBinary. A field cut
+// short by the end of the input is an error wrapping io.ErrUnexpectedEOF.
+func FieldScanner(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	if len(data) < minFieldLen {
+		if atEOF && len(data) != 0 {
+			return 0, nil, fmt.Errorf("field of %d bytes is shorter than its header: %w", len(data), io.ErrUnexpectedEOF)
+		}
 		return 0, nil, nil
 	}
 
 	// neededSize represents the length of bytes that are part of the field token.
 	neededSize := minFieldLen + int(binary.BigEndian.Uint16(data[2:4]))
 	if neededSize > len(data) {
+		if atEOF {
+			return 0, nil, fmt.Errorf("field needs %d bytes, only %d remain: %w", neededSize, len(data), io.ErrUnexpectedEOF)
+		}
 		return 0, nil, nil
 	}
 
@@ -126,11 +127,12 @@ func (f *Field) DecodeUint32() (uint32, error) {
 		return binary.BigEndian.Uint32(f.Data), nil
 	}
 
-	return 0, errors.New("unknown byte length")
+	return 0, fmt.Errorf("integer field is %d bytes, want 2 or 4", len(f.Data))
 }
 
+// DecodeObfuscatedString returns the field's data with Obfuscate undone.
 func (f *Field) DecodeObfuscatedString() string {
-	return string(EncodeString(f.Data))
+	return string(Obfuscate(f.Data))
 }
 
 // DecodeNewsPath decodes the field data to a news path.
@@ -152,7 +154,9 @@ func (f *Field) DecodeNewsPath() ([]string, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(f.Data[2:]))
 	scanner.Split(newsPathScanner)
 
-	paths := make([]string, 0, pathCount)
+	// Each item takes at least 3 bytes, so no more fit than that allows: a count beyond them is
+	// reported truncated below, without first allocating for it.
+	paths := make([]string, 0, min(int(pathCount), len(f.Data[2:])/3))
 
 	for i := uint16(0); i < pathCount; i++ {
 		if !scanner.Scan() {
@@ -170,35 +174,28 @@ func (f *Field) DecodeNewsPath() ([]string, error) {
 
 // MarshalBinary encodes the field.
 func (f Field) MarshalBinary() ([]byte, error) {
-	buf := slices.Concat(f.Type[:], f.FieldSize[:], f.Data)
-	return buf, nil
+	if len(f.Data) > math.MaxUint16 {
+		return nil, fmt.Errorf("field data of %d bytes exceeds the %d byte limit", len(f.Data), math.MaxUint16)
+	}
+	buf := make([]byte, 0, minFieldLen+len(f.Data))
+	buf = binary.BigEndian.AppendUint16(buf, uint16(f.Type))
+	buf = binary.BigEndian.AppendUint16(buf, uint16(len(f.Data)))
+	return append(buf, f.Data...), nil
 }
 
 // UnmarshalBinary decodes a field from the start of p.
 func (f *Field) UnmarshalBinary(p []byte) error {
 	if len(p) < minFieldLen {
-		return errors.New("input slice too short")
+		return errors.New("field shorter than its 4 byte header")
 	}
 
-	copy(f.Type[:], p[0:2])
-	copy(f.FieldSize[:], p[2:4])
-
-	dataSize := int(binary.BigEndian.Uint16(f.FieldSize[:]))
+	dataSize := int(binary.BigEndian.Uint16(p[2:4]))
 	if len(p) < minFieldLen+dataSize {
-		return errors.New("input slice too short for data size")
+		return fmt.Errorf("field declares %d bytes of data but has %d", dataSize, len(p)-minFieldLen)
 	}
 
-	f.Data = make([]byte, dataSize)
-	copy(f.Data, p[4:4+dataSize])
+	f.Type = FieldType(binary.BigEndian.Uint16(p[0:2]))
+	f.Data = bytes.Clone(p[minFieldLen : minFieldLen+dataSize])
 
-	return nil
-}
-
-func GetField(id FieldType, fields *[]Field) *Field {
-	for _, field := range *fields {
-		if id == field.Type {
-			return &field
-		}
-	}
 	return nil
 }
