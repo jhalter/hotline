@@ -2,7 +2,6 @@ package hotline
 
 import (
 	"bytes"
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,7 +10,7 @@ import (
 // sampleFFOBytes encodes a small flattened file object (FILP header, INFO fork header,
 // information fork, DATA fork header) — the layout that ReadFrom parses off the wire.
 func sampleFFOBytes(t interface{ Fatal(...any) }) []byte {
-	ffo := flattenedFileObject{
+	ffo := FlattenedFileObject{
 		FlatFileHeader: FlatFileHeader{
 			Format:    [4]byte{'F', 'I', 'L', 'P'},
 			Version:   [2]byte{0, 1},
@@ -23,7 +22,7 @@ func sampleFFOBytes(t interface{ Fatal(...any) }) []byte {
 			DataSize: [4]byte{0, 0, 0, 5},
 		},
 	}
-	b, err := io.ReadAll(&ffo)
+	b, err := ffo.MarshalBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +33,7 @@ func sampleFFOBytes(t interface{ Fatal(...any) }) []byte {
 // decoder, which parses the metadata section of client file uploads.
 func FuzzFlatFileInformationForkUnmarshal(f *testing.F) {
 	fork := NewFlatFileInformationFork("testfile.txt", [8]byte{}, "TEXT", "TTXT")
-	forkBytes, err := io.ReadAll(&fork)
+	forkBytes, err := fork.MarshalBinary()
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -48,7 +47,7 @@ func FuzzFlatFileInformationForkUnmarshal(f *testing.F) {
 			return
 		}
 		// A successfully decoded fork must re-encode without panicking.
-		_, err := io.ReadAll(&ffif)
+		_, err := ffif.MarshalBinary()
 		require.NoError(t, err)
 	})
 }
@@ -65,7 +64,7 @@ func FuzzFlattenedFileObjectReadFrom(f *testing.F) {
 	f.Add(huge)
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		var ffo flattenedFileObject
+		var ffo FlattenedFileObject
 		_, _ = ffo.ReadFrom(bytes.NewReader(data)) // must not panic or over-allocate
 	})
 }
@@ -74,7 +73,7 @@ func FuzzFlattenedFileObjectReadFrom(f *testing.F) {
 func TestFlattenedFileObject_ReadFrom_RoundTrip(t *testing.T) {
 	sample := sampleFFOBytes(t)
 
-	var ffo flattenedFileObject
+	var ffo FlattenedFileObject
 	_, err := ffo.ReadFrom(bytes.NewReader(sample))
 	require.NoError(t, err)
 
@@ -89,7 +88,7 @@ func TestFlattenedFileObject_ReadFrom_RejectsOversizedInfoFork(t *testing.T) {
 	sample := sampleFFOBytes(t)
 	copy(sample[36:40], []byte{0xff, 0xff, 0xff, 0xff})
 
-	var ffo flattenedFileObject
+	var ffo FlattenedFileObject
 	_, err := ffo.ReadFrom(bytes.NewReader(sample))
 	require.ErrorContains(t, err, "exceeds maximum")
 }

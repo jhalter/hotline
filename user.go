@@ -1,10 +1,15 @@
 package hotline
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"math/big"
 	"slices"
 )
+
+// GuestAccount is the account a server uses when a client logs in without a login name.
+const GuestAccount = "guest"
 
 // User flags are stored as a 2 byte bitmap and represent various user states
 const (
@@ -40,10 +45,10 @@ type User struct {
 	Flags []byte // Size 2
 	Name  string // Variable length user name
 
-	readOffset int // Internal offset to track read progress
 }
 
-func (u *User) Read(p []byte) (int, error) {
+// MarshalBinary encodes the user list entry.
+func (u User) MarshalBinary() ([]byte, error) {
 	nameLen := make([]byte, 2)
 	binary.BigEndian.PutUint16(nameLen, uint16(len(u.Name)))
 
@@ -55,17 +60,24 @@ func (u *User) Read(p []byte) (int, error) {
 		[]byte(u.Name),
 	)
 
-	return readFrom(p, &u.readOffset, b)
+	return b, nil
 }
 
-func (u *User) Write(p []byte) (int, error) {
+// UnmarshalBinary decodes a user list entry.
+func (u *User) UnmarshalBinary(p []byte) error {
+	if len(p) < 8 {
+		return fmt.Errorf("user entry too short: %d bytes", len(p))
+	}
 	namelen := int(binary.BigEndian.Uint16(p[6:8]))
+	if len(p) < 8+namelen {
+		return fmt.Errorf("user name overruns entry: need %d bytes, have %d", 8+namelen, len(p))
+	}
 	u.ID = [2]byte(p[0:2])
-	u.Icon = p[2:4]
-	u.Flags = p[4:6]
+	u.Icon = bytes.Clone(p[2:4])
+	u.Flags = bytes.Clone(p[4:6])
 	u.Name = string(p[8 : 8+namelen])
 
-	return 8 + namelen, nil
+	return nil
 }
 
 // fixed16 returns the 2-byte form of a protocol integer sent as 16 or 32 bits, so a malformed

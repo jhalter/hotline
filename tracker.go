@@ -2,6 +2,7 @@ package hotline
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -21,11 +22,10 @@ type TrackerRegistration struct {
 	Description string  // Description of the server
 	Password    string  // Tracker password, if required by tracker
 
-	readOffset int // Internal offset to track read progress
 }
 
-// Read implements io.Reader to write tracker registration payload bytes to slice
-func (tr *TrackerRegistration) Read(p []byte) (int, error) {
+// MarshalBinary encodes the registration a server sends to a tracker.
+func (tr TrackerRegistration) MarshalBinary() ([]byte, error) {
 	userCount := make([]byte, 2)
 	binary.BigEndian.PutUint16(userCount, uint16(tr.UserCount))
 
@@ -43,7 +43,7 @@ func (tr *TrackerRegistration) Read(p []byte) (int, error) {
 		[]byte(tr.Password),
 	)
 
-	return readFrom(p, &tr.readOffset, buf)
+	return buf, nil
 }
 
 // Dialer interface to abstract the dialing operation
@@ -58,14 +58,20 @@ func (d *RealDialer) Dial(network, address string) (net.Conn, error) {
 	return net.Dial(network, address)
 }
 
-func register(dialer Dialer, tracker string, tr io.Reader) error {
+func register(dialer Dialer, tracker string, tr *TrackerRegistration) error {
+	payload, err := tr.MarshalBinary()
+	if err != nil {
+		return fmt.Errorf("encode registration: %w", err)
+	}
+
 	conn, err := dialer.Dial("udp", tracker)
 	if err != nil {
 		return fmt.Errorf("failed to dial tracker: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
 
-	if _, err := io.Copy(conn, tr); err != nil {
+	// The registration is a single datagram.
+	if _, err := conn.Write(payload); err != nil {
 		return fmt.Errorf("failed to write to connection: %w", err)
 	}
 
@@ -216,22 +222,29 @@ func readServerRecord(reader *bufio.Reader) (ServerRecord, error) {
 	return srv, nil
 }
 
-// Write implements io.Writer for ServerRecord
-func (s *ServerRecord) Write(b []byte) (n int, err error) {
+// UnmarshalBinary decodes a server record from a tracker listing.
+func (s *ServerRecord) UnmarshalBinary(b []byte) error {
 	if len(b) < 12 {
-		return 0, errors.New("too few bytes")
+		return errors.New("too few bytes")
 	}
 	copy(s.IPAddr[:], b[0:4])
 	copy(s.Port[:], b[4:6])
 	copy(s.NumUsers[:], b[6:8])
+	copy(s.TLSPort[:], b[8:10])
 	s.NameSize = b[10]
 	nameLen := int(b[10])
+	if len(b) < 12+nameLen {
+		return errors.New("server name overruns record")
+	}
 
-	s.Name = b[11 : 11+nameLen]
+	s.Name = bytes.Clone(b[11 : 11+nameLen])
 	s.DescriptionSize = b[11+nameLen]
-	s.Description = b[12+nameLen : 12+nameLen+int(s.DescriptionSize)]
+	if len(b) < 12+nameLen+int(s.DescriptionSize) {
+		return errors.New("server description overruns record")
+	}
+	s.Description = bytes.Clone(b[12+nameLen : 12+nameLen+int(s.DescriptionSize)])
 
-	return 12 + nameLen + int(s.DescriptionSize), nil
+	return nil
 }
 
 func (s *ServerRecord) Addr() string {
@@ -239,4 +252,24 @@ func (s *ServerRecord) Addr() string {
 		net.IP(s.IPAddr[:]),
 		strconv.Itoa(int(binary.BigEndian.Uint16(s.Port[:]))),
 	)
+}
+
+// TrackerRegistrar interface for tracker registration operations
+type TrackerRegistrar interface {
+	Register(tracker string, registration *TrackerRegistration) error
+}
+
+// RealTrackerRegistrar implements TrackerRegistrar using the real network operations
+type RealTrackerRegistrar struct {
+	dialer Dialer
+}
+
+func NewRealTrackerRegistrar() *RealTrackerRegistrar {
+	return &RealTrackerRegistrar{
+		dialer: &RealDialer{},
+	}
+}
+
+func (r *RealTrackerRegistrar) Register(tracker string, registration *TrackerRegistration) error {
+	return register(r.dialer, tracker, registration)
 }

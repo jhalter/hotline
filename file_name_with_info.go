@@ -3,6 +3,7 @@ package hotline
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"slices"
 )
 
@@ -10,7 +11,6 @@ type FileNameWithInfo struct {
 	FileNameWithInfoHeader
 	Name []byte // File Name
 
-	readOffset int // Internal offset to track read progress
 }
 
 // FileNameWithInfoHeader contains the fixed length fields of FileNameWithInfo
@@ -27,8 +27,8 @@ func (f *FileNameWithInfoHeader) nameLen() int {
 	return int(binary.BigEndian.Uint16(f.NameSize[:]))
 }
 
-// Read implements io.Reader for FileNameWithInfo
-func (f *FileNameWithInfo) Read(p []byte) (int, error) {
+// MarshalBinary encodes the file list entry.
+func (f FileNameWithInfo) MarshalBinary() ([]byte, error) {
 	buf := slices.Concat(
 		f.Type[:],
 		f.Creator[:],
@@ -39,16 +39,20 @@ func (f *FileNameWithInfo) Read(p []byte) (int, error) {
 		f.Name,
 	)
 
-	return readFrom(p, &f.readOffset, buf)
+	return buf, nil
 }
 
-func (f *FileNameWithInfo) Write(p []byte) (int, error) {
+// UnmarshalBinary decodes a file list entry.
+func (f *FileNameWithInfo) UnmarshalBinary(p []byte) error {
 	err := binary.Read(bytes.NewReader(p), binary.BigEndian, &f.FileNameWithInfoHeader)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	headerLen := binary.Size(f.FileNameWithInfoHeader)
-	f.Name = p[headerLen : headerLen+f.nameLen()]
+	if len(p) < headerLen+f.nameLen() {
+		return fmt.Errorf("file name overruns entry: need %d bytes, have %d", headerLen+f.nameLen(), len(p))
+	}
+	f.Name = bytes.Clone(p[headerLen : headerLen+f.nameLen()])
 
-	return len(p), nil
+	return nil
 }

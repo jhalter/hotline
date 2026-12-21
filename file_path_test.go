@@ -9,7 +9,7 @@ import (
 	"golang.org/x/text/encoding/charmap"
 )
 
-func TestFilePath_Write(t *testing.T) {
+func TestFilePath_UnmarshalBinary(t *testing.T) {
 	type args struct {
 		b []byte
 	}
@@ -60,7 +60,7 @@ func TestFilePath_Write(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var fp FilePath
-			if _, err := fp.Write(tt.args.b); (err != nil) != tt.wantErr {
+			if err := fp.UnmarshalBinary(tt.args.b); (err != nil) != tt.wantErr {
 				t.Errorf("Write() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if !assert.Equal(t, tt.want, fp) {

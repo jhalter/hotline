@@ -2,7 +2,6 @@ package hotline
 
 import (
 	"bytes"
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,13 +22,13 @@ var sampleTransactionBytes = []byte{
 // Transaction decoder can consume without panicking.
 func FuzzTransactionScanner(f *testing.F) {
 	f.Add(sampleTransactionBytes)
-	f.Add(sampleTransactionBytes[:16])                       // header only, no fields
-	f.Add([]byte{0xff, 0xff, 0xff, 0xff})                    // shorter than the size field
-	f.Add(bytes.Repeat([]byte{0xff}, 64))                    // absurd declared size
+	f.Add(sampleTransactionBytes[:16])                      // header only, no fields
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff})                   // shorter than the size field
+	f.Add(bytes.Repeat([]byte{0xff}, 64))                   // absurd declared size
 	f.Add(append(sampleTransactionBytes, 0xde, 0xad, 0xbe)) // trailing partial transaction
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		advance, token, err := transactionScanner(data, false)
+		advance, token, err := TransactionScanner(data, false)
 		if err != nil {
 			return
 		}
@@ -42,13 +41,13 @@ func FuzzTransactionScanner(f *testing.F) {
 		require.GreaterOrEqual(t, advance, tranHeaderLen, "token cannot be smaller than a transaction header")
 
 		// A framed token must be decodable without panicking (errors are fine).
-		_, _ = (&Transaction{}).Write(token)
+		_ = (&Transaction{}).UnmarshalBinary(token)
 	})
 }
 
-// FuzzTransactionWrite feeds raw untrusted bytes to the Transaction decoder. The size and
+// FuzzTransactionUnmarshal feeds raw untrusted bytes to the Transaction decoder. The size and
 // param-count fields come straight off the network, so decoding must error rather than panic.
-func FuzzTransactionWrite(f *testing.F) {
+func FuzzTransactionUnmarshal(f *testing.F) {
 	f.Add(sampleTransactionBytes)
 	f.Add(sampleTransactionBytes[:22])
 	// Declared total size smaller than the minimum (previously panicked with tranLen < 22).
@@ -66,16 +65,16 @@ func FuzzTransactionWrite(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var tran Transaction
-		if _, err := tran.Write(data); err != nil {
+		if err := tran.UnmarshalBinary(data); err != nil {
 			return
 		}
 
 		// A successfully decoded transaction must re-encode and decode back to the same value.
-		encoded, err := io.ReadAll(&tran)
+		encoded, err := tran.MarshalBinary()
 		require.NoError(t, err)
 
 		var reDecoded Transaction
-		_, err = reDecoded.Write(encoded)
+		err = reDecoded.UnmarshalBinary(encoded)
 		require.NoError(t, err, "re-encoded transaction failed to decode")
 		assert.Equal(t, tran.Type, reDecoded.Type)
 		assert.Equal(t, tran.Fields, reDecoded.Fields)
@@ -121,13 +120,11 @@ func TestTransaction_RoundTrip(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			encoded, err := io.ReadAll(&tt.tran)
+			encoded, err := tt.tran.MarshalBinary()
 			require.NoError(t, err)
 
 			var decoded Transaction
-			n, err := decoded.Write(encoded)
-			require.NoError(t, err)
-			assert.Equal(t, len(encoded), n)
+			require.NoError(t, decoded.UnmarshalBinary(encoded))
 
 			assert.Equal(t, tt.tran.Flags, decoded.Flags)
 			assert.Equal(t, tt.tran.IsReply, decoded.IsReply)
@@ -141,7 +138,7 @@ func TestTransaction_RoundTrip(t *testing.T) {
 			}
 
 			// Encoding the decoded transaction must reproduce the original bytes.
-			reEncoded, err := io.ReadAll(&decoded)
+			reEncoded, err := decoded.MarshalBinary()
 			require.NoError(t, err)
 			assert.Equal(t, encoded, reEncoded)
 		})

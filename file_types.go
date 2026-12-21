@@ -1,16 +1,21 @@
 package hotline
 
-type fileType struct {
+import (
+	"path/filepath"
+	"strings"
+)
+
+type FileType struct {
 	TypeCode    string // 4 byte type code used in file transfers
 	CreatorCode string // 4 byte creator code used in file transfers
 }
 
-var defaultFileType = fileType{
+var DefaultFileType = FileType{
 	TypeCode:    "TEXT",
 	CreatorCode: "TTXT",
 }
 
-var fileTypes = map[string]fileType{
+var fileTypes = map[string]FileType{
 	".sit": {
 		TypeCode:    "SIT!",
 		CreatorCode: "SIT!",
@@ -75,4 +80,13 @@ var friendlyCreatorNames = map[string]string{
 	"SIT!": "StuffIt Archive",
 	"TEXT": "Text File",
 	"HTLC": "Hotline",
+}
+
+func FileTypeFromFilename(filename string) FileType {
+	fileExt := strings.ToLower(filepath.Ext(filename))
+	ft, ok := fileTypes[fileExt]
+	if ok {
+		return ft
+	}
+	return DefaultFileType
 }

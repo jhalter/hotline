@@ -2,7 +2,6 @@ package hotline
 
 import (
 	"bytes"
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,7 +54,7 @@ func TestTrackerRegistration_Payload(t *testing.T) {
 				Description: tt.fields.Description,
 			}
 
-			if got, _ := io.ReadAll(tr); !assert.Equal(t, tt.want, got) {
+			if got, _ := tr.MarshalBinary(); !assert.Equal(t, tt.want, got) {
 				t.Errorf("Read() = %v, want %v", got, tt.want)
 			}
 		})

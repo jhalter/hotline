@@ -45,19 +45,19 @@ func fileItemScanner(data []byte, atEOF bool) (advance int, token []byte, err er
 	return advance, data[0:advance], nil
 }
 
-// Write implements the io.Writer interface for FilePathItem
-func (fpi *FilePathItem) Write(b []byte) (n int, err error) {
+// UnmarshalBinary decodes a path item from the start of b.
+func (fpi *FilePathItem) UnmarshalBinary(b []byte) error {
 	if len(b) < 3 {
-		return n, errors.New("buflen too small")
+		return errors.New("buflen too small")
 	}
 	end := fileItemMinLen + int(b[2])
 	if len(b) < end {
-		return 0, io.ErrUnexpectedEOF
+		return io.ErrUnexpectedEOF
 	}
 	fpi.Len = b[2]
-	fpi.Name = b[fileItemMinLen:end]
+	fpi.Name = bytes.Clone(b[fileItemMinLen:end])
 
-	return int(fpi.Len) + fileItemMinLen, nil
+	return nil
 }
 
 type FilePath struct {
@@ -65,15 +65,16 @@ type FilePath struct {
 	Items     []FilePathItem
 }
 
-// Write implements io.Writer interface for FilePath
-func (fp *FilePath) Write(b []byte) (n int, err error) {
+// UnmarshalBinary decodes a file path. An empty b decodes as the root path.
+func (fp *FilePath) UnmarshalBinary(b []byte) error {
+	*fp = FilePath{}
 	reader := bytes.NewReader(b)
-	err = binary.Read(reader, binary.BigEndian, &fp.ItemCount)
+	err := binary.Read(reader, binary.BigEndian, &fp.ItemCount)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return n, err
+		return err
 	}
 	if errors.Is(err, io.EOF) {
-		return n, nil
+		return nil
 	}
 
 	scanner := bufio.NewScanner(reader)
@@ -83,32 +84,18 @@ func (fp *FilePath) Write(b []byte) (n int, err error) {
 		var fpi FilePathItem
 		if !scanner.Scan() {
 			if err := scanner.Err(); err != nil {
-				return n, err
+				return err
 			}
-			return n, io.ErrUnexpectedEOF
+			return io.ErrUnexpectedEOF
 		}
 
-		// Make a new []byte slice and copy the scanner bytes to it.  This is critical to avoid a data race as the
-		// scanner re-uses the buffer for subsequent scans.
-		buf := make([]byte, len(scanner.Bytes()))
-		copy(buf, scanner.Bytes())
-
-		if _, err := fpi.Write(buf); err != nil {
-			return n, err
+		if err := fpi.UnmarshalBinary(scanner.Bytes()); err != nil {
+			return err
 		}
 		fp.Items = append(fp.Items, fpi)
 	}
 
-	return n, nil
-}
-
-// IsDropbox checks if a FilePath matches the special drop box folder type
-func (fp *FilePath) IsDropbox() bool {
-	if fp.Len() == 0 {
-		return false
-	}
-
-	return isDropBox(string(fp.Items[fp.Len()-1].Name))
+	return nil
 }
 
 func (fp *FilePath) IsUploadDir() bool {
@@ -145,7 +132,7 @@ func ValidPathComponent(name string) bool {
 func ReadPath(fileRoot string, filePath, fileName []byte, decoder *encoding.Decoder) (fullPath string, err error) {
 	var fp FilePath
 	if filePath != nil {
-		if _, err = fp.Write(filePath); err != nil {
+		if err = fp.UnmarshalBinary(filePath); err != nil {
 			return "", err
 		}
 	}
@@ -183,4 +170,22 @@ func ReadItemPath(fileRoot string, filePath, fileName []byte, decoder *encoding.
 		return "", fmt.Errorf("%w: missing file name", ErrInvalidPath)
 	}
 	return ReadPath(fileRoot, filePath, fileName, decoder)
+}
+
+func EncodeFilePath(filePath string) []byte {
+	pathSections := strings.Split(filePath, "/")
+	pathItemCount := make([]byte, 2)
+	binary.BigEndian.PutUint16(pathItemCount, uint16(len(pathSections)))
+
+	bytes := pathItemCount
+
+	for _, section := range pathSections {
+		bytes = append(bytes, []byte{0, 0}...)
+
+		pathStr := []byte(section)
+		bytes = append(bytes, byte(len(pathStr)))
+		bytes = append(bytes, pathStr...)
+	}
+
+	return bytes
 }

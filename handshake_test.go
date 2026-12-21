@@ -7,7 +7,7 @@ import (
 	"testing/iotest"
 )
 
-func TestHandshakeWrite(t *testing.T) {
+func TestHandshakeUnmarshalBinary(t *testing.T) {
 	tests := []struct {
 		name          string
 		input         []byte
@@ -42,7 +42,7 @@ func TestHandshakeWrite(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var h handshake
-			n, err := h.Write(tt.input)
+			err := h.UnmarshalBinary(tt.input)
 
 			if tt.expectedError != "" {
 				if err == nil || err.Error() != tt.expectedError {
@@ -51,9 +51,6 @@ func TestHandshakeWrite(t *testing.T) {
 			} else {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
-				}
-				if n != handshakeSize {
-					t.Fatalf("expected %d bytes written, got %d", handshakeSize, n)
 				}
 				if h != tt.expected {
 					t.Fatalf("expected handshake %+v, got %+v", tt.expected, h)
@@ -211,7 +208,7 @@ func TestPerformHandshake(t *testing.T) {
 				output: outputBuffer,
 			}
 
-			err := performHandshake(rw)
+			err := PerformHandshake(rw)
 
 			if tt.expectedError != "" {
 				if err == nil || err.Error() != tt.expectedError {
@@ -236,7 +233,7 @@ func TestPerformHandshakeFragmentedReads(t *testing.T) {
 		io.Reader
 		io.Writer
 	}{iotest.OneByteReader(bytes.NewReader(ClientHandshake)), &output}
-	if err := performHandshake(rw); err != nil {
+	if err := PerformHandshake(rw); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(output.Bytes(), ServerHandshake) {

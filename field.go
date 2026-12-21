@@ -79,7 +79,6 @@ type Field struct {
 	FieldSize [2]byte   // Size of the data field
 	Data      []byte    // Field data
 
-	readOffset int // Internal offset to track read progress
 }
 
 func NewField(fieldType FieldType, data []byte) Field {
@@ -169,16 +168,16 @@ func (f *Field) DecodeNewsPath() ([]string, error) {
 	return paths, nil
 }
 
-// Read implements io.Reader for Field
-func (f *Field) Read(p []byte) (int, error) {
+// MarshalBinary encodes the field.
+func (f Field) MarshalBinary() ([]byte, error) {
 	buf := slices.Concat(f.Type[:], f.FieldSize[:], f.Data)
-	return readFrom(p, &f.readOffset, buf)
+	return buf, nil
 }
 
-// Write implements io.Writer for Field
-func (f *Field) Write(p []byte) (int, error) {
+// UnmarshalBinary decodes a field from the start of p.
+func (f *Field) UnmarshalBinary(p []byte) error {
 	if len(p) < minFieldLen {
-		return 0, errors.New("input slice too short")
+		return errors.New("input slice too short")
 	}
 
 	copy(f.Type[:], p[0:2])
@@ -186,13 +185,13 @@ func (f *Field) Write(p []byte) (int, error) {
 
 	dataSize := int(binary.BigEndian.Uint16(f.FieldSize[:]))
 	if len(p) < minFieldLen+dataSize {
-		return 0, errors.New("input slice too short for data size")
+		return errors.New("input slice too short for data size")
 	}
 
 	f.Data = make([]byte, dataSize)
 	copy(f.Data, p[4:4+dataSize])
 
-	return minFieldLen + dataSize, nil
+	return nil
 }
 
 func GetField(id FieldType, fields *[]Field) *Field {

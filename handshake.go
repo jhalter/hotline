@@ -36,15 +36,13 @@ type handshake struct {
 	SubVersion  [2]byte // Always 2 (?)
 }
 
-// Write implements the io.Writer interface for handshake.
-func (h *handshake) Write(p []byte) (n int, err error) {
+// UnmarshalBinary decodes a client handshake.
+func (h *handshake) UnmarshalBinary(p []byte) error {
 	if len(p) != handshakeSize {
-		return 0, errors.New("invalid handshake size")
+		return errors.New("invalid handshake size")
 	}
 
-	_ = binary.Read(bytes.NewBuffer(p), binary.BigEndian, h)
-
-	return len(p), nil
+	return binary.Read(bytes.NewReader(p), binary.BigEndian, h)
 }
 
 // Valid checks if the handshake contains valid protocol and sub-protocol IDs.
@@ -66,10 +64,10 @@ var (
 
 const handshakeSize = 12
 
-var errInvalidHandshake = errors.New("invalid protocol or sub-protocol in handshake")
+var ErrInvalidHandshake = errors.New("invalid protocol or sub-protocol in handshake")
 
-// performHandshake performs the handshake process.
-func performHandshake(rw io.ReadWriter) error {
+// PerformHandshake performs the server side of the session handshake.
+func PerformHandshake(rw io.ReadWriter) error {
 	var h handshake
 
 	// Read the whole handshake before decoding it. TCP may split it across reads;
@@ -78,11 +76,11 @@ func performHandshake(rw io.ReadWriter) error {
 	if _, err := io.ReadFull(rw, payload[:]); err != nil {
 		return fmt.Errorf("read handshake: %w", err)
 	}
-	if _, err := h.Write(payload[:]); err != nil {
+	if err := h.UnmarshalBinary(payload[:]); err != nil {
 		return err
 	}
 	if !h.Valid() {
-		return errInvalidHandshake
+		return ErrInvalidHandshake
 	}
 
 	if _, err := rw.Write(handshakeResponse[:]); err != nil {

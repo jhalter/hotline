@@ -1,19 +1,18 @@
 package hotline
 
 import (
-	"io"
+	"bytes"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewsCategoryListData15_MarshalBinary(t *testing.T) {
 	type fields struct {
 		Type     [2]byte
 		Name     string
-		Articles map[uint32]*NewsArtData
-		SubCats  map[string]NewsCategoryListData15
-		Count    []byte
+		Count    uint16
 		AddSN    [4]byte
 		DeleteSN [4]byte
 		GUID     [16]byte
@@ -27,15 +26,9 @@ func TestNewsCategoryListData15_MarshalBinary(t *testing.T) {
 		{
 			name: "returns expected bytes when type is a bundle",
 			fields: fields{
-				Type: [2]byte{0x00, 0x02},
-				Articles: map[uint32]*NewsArtData{
-					uint32(1): {
-						Title:  "",
-						Poster: "",
-						Data:   "",
-					},
-				},
-				Name: "foo",
+				Type:  [2]byte{0x00, 0x02},
+				Count: 1,
+				Name:  "foo",
 			},
 			wantData: []byte{
 				0x00, 0x02,
@@ -48,15 +41,9 @@ func TestNewsCategoryListData15_MarshalBinary(t *testing.T) {
 		{
 			name: "returns expected bytes when type is a category",
 			fields: fields{
-				Type: [2]byte{0x00, 0x03},
-				Articles: map[uint32]*NewsArtData{
-					uint32(1): {
-						Title:  "",
-						Poster: "",
-						Data:   "",
-					},
-				},
-				Name: "foo",
+				Type:  [2]byte{0x00, 0x03},
+				Count: 1,
+				Name:  "foo",
 			},
 			wantData: []byte{
 				0x00, 0x03,
@@ -75,13 +62,12 @@ func TestNewsCategoryListData15_MarshalBinary(t *testing.T) {
 			newscat := &NewsCategoryListData15{
 				Type:     tt.fields.Type,
 				Name:     tt.fields.Name,
-				Articles: tt.fields.Articles,
-				SubCats:  tt.fields.SubCats,
+				Count:    tt.fields.Count,
 				AddSN:    tt.fields.AddSN,
 				DeleteSN: tt.fields.DeleteSN,
 				GUID:     tt.fields.GUID,
 			}
-			gotData, err := io.ReadAll(newscat)
+			gotData, err := newscat.MarshalBinary()
 			if newscat.Type == [2]byte{0, 3} {
 				// zero out the random GUID before comparison
 				for i := 4; i < 20; i++ {
@@ -94,88 +80,6 @@ func TestNewsCategoryListData15_MarshalBinary(t *testing.T) {
 			}
 			if !assert.Equal(t, tt.wantData, gotData) {
 				t.Errorf("MarshalBinary() gotData = %v, want %v", gotData, tt.wantData)
-			}
-		})
-	}
-}
-
-func TestNewsCategoryListData15_GetNewsArtListData(t *testing.T) {
-	tests := []struct {
-		name     string
-		newscat  NewsCategoryListData15
-		wantData NewsArtListData
-		wantErr  bool
-	}{
-		{
-			name: "empty articles",
-			newscat: NewsCategoryListData15{
-				Articles: map[uint32]*NewsArtData{},
-			},
-			wantData: NewsArtListData{
-				Count:       0,
-				Name:        []byte{},
-				Description: []byte{},
-				NewsArtList: []byte{},
-			},
-			wantErr: false,
-		},
-		{
-			name: "single article",
-			newscat: NewsCategoryListData15{
-				Articles: map[uint32]*NewsArtData{
-					1: {
-						Title:  "Test Title",
-						Poster: "Test Poster",
-						Date:   [8]byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07},
-						Data:   "Test content",
-					},
-				},
-			},
-			wantData: NewsArtListData{
-				Count:       1,
-				Name:        []byte{},
-				Description: []byte{},
-			},
-			wantErr: false,
-		},
-		{
-			name: "multiple articles",
-			newscat: NewsCategoryListData15{
-				Articles: map[uint32]*NewsArtData{
-					2: {
-						Title:  "Second Article",
-						Poster: "Author2",
-						Date:   [8]byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x08},
-						Data:   "Second content",
-					},
-					1: {
-						Title:  "First Article",
-						Poster: "Author1",
-						Date:   [8]byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07},
-						Data:   "First content",
-					},
-				},
-			},
-			wantData: NewsArtListData{
-				Count:       2,
-				Name:        []byte{},
-				Description: []byte{},
-			},
-			wantErr: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotData, err := tt.newscat.GetNewsArtListData()
-			if (err != nil) != tt.wantErr {
-				t.Errorf("GetNewsArtListData() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			assert.Equal(t, tt.wantData.Count, gotData.Count)
-			assert.Equal(t, tt.wantData.Name, gotData.Name)
-			assert.Equal(t, tt.wantData.Description, gotData.Description)
-			if tt.wantData.Count > 0 {
-				assert.NotEmpty(t, gotData.NewsArtList)
 			}
 		})
 	}
@@ -211,13 +115,12 @@ func TestNewsArtData_DataSize(t *testing.T) {
 	}
 }
 
-func TestNewsArtListData_Read(t *testing.T) {
+func TestNewsArtListData_MarshalBinaryLen(t *testing.T) {
 	tests := []struct {
-		name       string
-		nald       NewsArtListData
-		bufferSize int
-		wantN      int
-		wantErr    bool
+		name    string
+		nald    NewsArtListData
+		wantN   int
+		wantErr bool
 	}{
 		{
 			name: "empty data",
@@ -228,9 +131,8 @@ func TestNewsArtListData_Read(t *testing.T) {
 				NewsArtList: []byte{},
 				Count:       0,
 			},
-			bufferSize: 100,
-			wantN:      18, // 4 (ID) + 4 (count) + 1 (name len) + 4 (name) + 1 (desc len) + 4 (desc) + 0 (news art list)
-			wantErr:    false,
+			wantN:   18, // 4 (ID) + 4 (count) + 1 (name len) + 4 (name) + 1 (desc len) + 4 (desc) + 0 (news art list)
+			wantErr: false,
 		},
 		{
 			name: "with article list",
@@ -241,37 +143,23 @@ func TestNewsArtListData_Read(t *testing.T) {
 				NewsArtList: []byte{0x01, 0x02, 0x03},
 				Count:       1,
 			},
-			bufferSize: 100,
-			wantN:      21, // 4 (ID) + 4 (count) + 1 (name len) + 4 (name) + 1 (desc len) + 4 (desc) + 3 (news art list)
-			wantErr:    false,
-		},
-		{
-			name: "small buffer",
-			nald: NewsArtListData{
-				ID:          [4]byte{0x00, 0x01, 0x02, 0x03},
-				Name:        []byte("test"),
-				Description: []byte("desc"),
-				Count:       0,
-			},
-			bufferSize: 5,
-			wantN:      5,
-			wantErr:    false,
+			wantN:   21, // 4 (ID) + 4 (count) + 1 (name len) + 4 (name) + 1 (desc len) + 4 (desc) + 3 (news art list)
+			wantErr: false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := make([]byte, tt.bufferSize)
-			gotN, err := tt.nald.Read(p)
+			got, err := tt.nald.MarshalBinary()
 			if (err != nil) != tt.wantErr {
-				t.Errorf("Read() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("MarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			assert.Equal(t, tt.wantN, gotN)
+			assert.Len(t, got, tt.wantN)
 		})
 	}
 }
 
-func TestNewsArtListData_Write(t *testing.T) {
+func TestNewsArtListData_UnmarshalBinary(t *testing.T) {
 	tests := []struct {
 		name        string
 		input       []byte
@@ -280,7 +168,6 @@ func TestNewsArtListData_Write(t *testing.T) {
 		wantName    []byte
 		wantDesc    []byte
 		wantArtList []byte
-		wantN       int
 		wantErr     bool
 	}{
 		{
@@ -298,7 +185,6 @@ func TestNewsArtListData_Write(t *testing.T) {
 			wantName:    []byte("test"),
 			wantDesc:    []byte("desc"),
 			wantArtList: []byte{},
-			wantN:       18,
 			wantErr:     false,
 		},
 		{
@@ -317,7 +203,6 @@ func TestNewsArtListData_Write(t *testing.T) {
 			wantName:    []byte("test"),
 			wantDesc:    []byte("desc"),
 			wantArtList: []byte{0xAA, 0xBB, 0xCC},
-			wantN:       21,
 			wantErr:     false,
 		},
 		{
@@ -333,7 +218,6 @@ func TestNewsArtListData_Write(t *testing.T) {
 			wantName:    []byte{},
 			wantDesc:    []byte{},
 			wantArtList: []byte{},
-			wantN:       10,
 			wantErr:     false,
 		},
 		{
@@ -351,7 +235,6 @@ func TestNewsArtListData_Write(t *testing.T) {
 			wantName:    []byte("LongerName"),
 			wantDesc:    []byte("Description"),
 			wantArtList: []byte{},
-			wantN:       31, // 4 (ID) + 4 (count) + 1 (name len) + 10 (name) + 1 (desc len) + 11 (desc)
 			wantErr:     false,
 		},
 		{
@@ -370,19 +253,17 @@ func TestNewsArtListData_Write(t *testing.T) {
 			wantName:    []byte("AB"),
 			wantDesc:    []byte("CD"),
 			wantArtList: []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A},
-			wantN:       24,
 			wantErr:     false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			nald := &NewsArtListData{}
-			gotN, err := nald.Write(tt.input)
+			err := nald.UnmarshalBinary(tt.input)
 			if (err != nil) != tt.wantErr {
-				t.Errorf("Write() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("UnmarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			assert.Equal(t, tt.wantN, gotN)
 			assert.Equal(t, tt.wantID, nald.ID)
 			assert.Equal(t, tt.wantCount, nald.Count)
 			assert.Equal(t, tt.wantName, nald.Name)
@@ -392,7 +273,7 @@ func TestNewsArtListData_Write(t *testing.T) {
 	}
 }
 
-func TestNewsArtListData_Write_PartialData(t *testing.T) {
+func TestNewsArtListData_UnmarshalBinary_Chunks(t *testing.T) {
 	tests := []struct {
 		name        string
 		chunks      [][]byte
@@ -401,7 +282,6 @@ func TestNewsArtListData_Write_PartialData(t *testing.T) {
 		wantName    []byte
 		wantDesc    []byte
 		wantArtList []byte
-		finalBytes  int
 	}{
 		{
 			name: "split across ID boundary",
@@ -419,7 +299,6 @@ func TestNewsArtListData_Write_PartialData(t *testing.T) {
 			wantName:    []byte("foo"),
 			wantDesc:    []byte("bar"),
 			wantArtList: []byte{},
-			finalBytes:  16, // 2 + 2 + 4 + 1 + 3 + 1 + 3
 		},
 		{
 			name: "split across name",
@@ -436,7 +315,6 @@ func TestNewsArtListData_Write_PartialData(t *testing.T) {
 			wantName:    []byte("hello"),
 			wantDesc:    []byte{},
 			wantArtList: []byte{},
-			finalBytes:  15,
 		},
 		{
 			name: "split with article list",
@@ -453,7 +331,6 @@ func TestNewsArtListData_Write_PartialData(t *testing.T) {
 			wantName:    []byte("A"),
 			wantDesc:    []byte("B"),
 			wantArtList: []byte{0x11, 0x22, 0x33, 0x44, 0x55},
-			finalBytes:  17,
 		},
 		{
 			name: "single byte chunks",
@@ -469,20 +346,13 @@ func TestNewsArtListData_Write_PartialData(t *testing.T) {
 			wantName:    []byte("AB"),
 			wantDesc:    []byte{},
 			wantArtList: []byte{},
-			finalBytes:  12,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// The decoder takes a whole buffer: the chunks decode once joined.
 			nald := &NewsArtListData{}
-			totalBytes := 0
-			for _, chunk := range tt.chunks {
-				n, err := nald.Write(chunk)
-				assert.NoError(t, err)
-				assert.Equal(t, len(chunk), n)
-				totalBytes += n
-			}
-			assert.Equal(t, tt.finalBytes, totalBytes)
+			require.NoError(t, nald.UnmarshalBinary(bytes.Join(tt.chunks, nil)))
 			assert.Equal(t, tt.wantID, nald.ID)
 			assert.Equal(t, tt.wantCount, nald.Count)
 			assert.Equal(t, tt.wantName, nald.Name)
@@ -492,7 +362,7 @@ func TestNewsArtListData_Write_PartialData(t *testing.T) {
 	}
 }
 
-func TestNewsArtListData_WriteRead_RoundTrip(t *testing.T) {
+func TestNewsArtListData_RoundTrip(t *testing.T) {
 	tests := []struct {
 		name    string
 		nald    NewsArtListData
@@ -545,23 +415,21 @@ func TestNewsArtListData_WriteRead_RoundTrip(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Read the struct into bytes
-			data, err := io.ReadAll(&tt.nald)
+			// Encode the struct
+			data, err := tt.nald.MarshalBinary()
 			if (err != nil) != tt.wantErr {
-				t.Errorf("ReadAll() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("MarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 
-			// Write the bytes back into a new struct
+			// Decode the bytes into a new struct
 			result := &NewsArtListData{}
-			n, err := result.Write(data)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("Write() error = %v, wantErr %v", err, tt.wantErr)
+			if err := result.UnmarshalBinary(data); (err != nil) != tt.wantErr {
+				t.Errorf("UnmarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 
 			// Verify the round trip
-			assert.Equal(t, len(data), n)
 			assert.Equal(t, tt.nald.ID, result.ID)
 			assert.Equal(t, tt.nald.Count, result.Count)
 			assert.Equal(t, tt.nald.Name, result.Name)
@@ -571,13 +439,12 @@ func TestNewsArtListData_WriteRead_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestNewsArtList_Read(t *testing.T) {
+func TestNewsArtList_MarshalBinary(t *testing.T) {
 	tests := []struct {
-		name       string
-		nal        NewsArtList
-		bufferSize int
-		wantN      int
-		wantErr    bool
+		name    string
+		nal     NewsArtList
+		wantN   int
+		wantErr bool
 	}{
 		{
 			name: "basic article",
@@ -590,32 +457,18 @@ func TestNewsArtList_Read(t *testing.T) {
 				Poster:      []byte("Test Poster"),
 				ArticleSize: [2]byte{0x00, 0x0A},
 			},
-			bufferSize: 100,
-			wantN:      58, // 4 (ID) + 8 (timestamp) + 4 (parent) + 4 (flags) + 2 (flavor count) + 1 (title len) + 10 (title) + 1 (poster len) + 11 (poster) + 1 (flavor len) + 10 (flavor) + 2 (article size)
-			wantErr:    false,
-		},
-		{
-			name: "small buffer",
-			nal: NewsArtList{
-				ID:        [4]byte{0x00, 0x01, 0x02, 0x03},
-				TimeStamp: [8]byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07},
-				Title:     []byte("Test"),
-				Poster:    []byte("Author"),
-			},
-			bufferSize: 10,
-			wantN:      10,
-			wantErr:    false,
+			wantN:   58, // 4 (ID) + 8 (timestamp) + 4 (parent) + 4 (flags) + 2 (flavor count) + 1 (title len) + 10 (title) + 1 (poster len) + 11 (poster) + 1 (flavor len) + 10 (flavor) + 2 (article size)
+			wantErr: false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := make([]byte, tt.bufferSize)
-			gotN, err := tt.nal.Read(p)
+			got, err := tt.nal.MarshalBinary()
 			if (err != nil) != tt.wantErr {
-				t.Errorf("Read() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("MarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			assert.Equal(t, tt.wantN, gotN)
+			assert.Len(t, got, tt.wantN)
 		})
 	}
 }
@@ -677,14 +530,13 @@ func TestNewsPathScanner(t *testing.T) {
 	}
 }
 
-func TestNewsCategoryListData15_Write(t *testing.T) {
+func TestNewsCategoryListData15_UnmarshalBinary(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    []byte
 		wantType [2]byte
 		wantName string
 		wantGUID [16]byte
-		wantN    int
 		wantErr  bool
 	}{
 		{
@@ -697,7 +549,6 @@ func TestNewsCategoryListData15_Write(t *testing.T) {
 			},
 			wantType: [2]byte{0x00, 0x02},
 			wantName: "foo",
-			wantN:    8, // 2 (type) + 2 (count) + 1 (name len) + 3 (name)
 			wantErr:  false,
 		},
 		{
@@ -715,7 +566,6 @@ func TestNewsCategoryListData15_Write(t *testing.T) {
 			wantType: [2]byte{0x00, 0x03},
 			wantName: "bar",
 			wantGUID: [16]byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00},
-			wantN:    32, // 2 (type) + 2 (count) + 16 (GUID) + 4 (AddSN) + 4 (DeleteSN) + 1 (name len) + 3 (name)
 			wantErr:  false,
 		},
 		{
@@ -727,7 +577,6 @@ func TestNewsCategoryListData15_Write(t *testing.T) {
 			},
 			wantType: [2]byte{0x00, 0x02},
 			wantName: "",
-			wantN:    5,
 			wantErr:  false,
 		},
 		{
@@ -740,31 +589,27 @@ func TestNewsCategoryListData15_Write(t *testing.T) {
 			},
 			wantType: [2]byte{0x00, 0x02},
 			wantName: "LongerName",
-			wantN:    15,
 			wantErr:  false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			newscat := &NewsCategoryListData15{}
-			gotN, err := newscat.Write(tt.input)
+			err := newscat.UnmarshalBinary(tt.input)
 			if (err != nil) != tt.wantErr {
-				t.Errorf("Write() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("UnmarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			assert.Equal(t, tt.wantN, gotN)
 			assert.Equal(t, tt.wantType, newscat.Type)
 			assert.Equal(t, tt.wantName, newscat.Name)
 			if tt.wantType == NewsCategory {
 				assert.Equal(t, tt.wantGUID, newscat.GUID)
 			}
-			assert.NotNil(t, newscat.Articles)
-			assert.NotNil(t, newscat.SubCats)
 		})
 	}
 }
 
-func TestNewsCategoryListData15_WriteRead_RoundTrip(t *testing.T) {
+func TestNewsCategoryListData15_RoundTrip(t *testing.T) {
 	tests := []struct {
 		name    string
 		newscat NewsCategoryListData15
@@ -773,12 +618,9 @@ func TestNewsCategoryListData15_WriteRead_RoundTrip(t *testing.T) {
 		{
 			name: "bundle round trip",
 			newscat: NewsCategoryListData15{
-				Type: NewsBundle,
-				Name: "Test Bundle",
-				Articles: map[uint32]*NewsArtData{
-					1: {Title: "Article 1"},
-				},
-				SubCats: make(map[string]NewsCategoryListData15),
+				Type:  NewsBundle,
+				Name:  "Test Bundle",
+				Count: 1,
 			},
 			wantErr: false,
 		},
@@ -790,48 +632,39 @@ func TestNewsCategoryListData15_WriteRead_RoundTrip(t *testing.T) {
 				GUID:     [16]byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10},
 				AddSN:    [4]byte{0x00, 0x00, 0x00, 0x01},
 				DeleteSN: [4]byte{0x00, 0x00, 0x00, 0x02},
-				Articles: make(map[uint32]*NewsArtData),
-				SubCats: map[string]NewsCategoryListData15{
-					"subcat1": {
-						Type: NewsBundle,
-						Name: "Subcategory",
-					},
-				},
+				Count:    1,
 			},
 			wantErr: false,
 		},
 		{
 			name: "empty name round trip",
 			newscat: NewsCategoryListData15{
-				Type:     NewsBundle,
-				Name:     "",
-				Articles: make(map[uint32]*NewsArtData),
-				SubCats:  make(map[string]NewsCategoryListData15),
+				Type: NewsBundle,
+				Name: "",
 			},
 			wantErr: false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Read the struct into bytes
-			data, err := io.ReadAll(&tt.newscat)
+			// Encode the struct
+			data, err := tt.newscat.MarshalBinary()
 			if (err != nil) != tt.wantErr {
-				t.Errorf("ReadAll() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("MarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 
-			// Write the bytes back into a new struct
+			// Decode the bytes into a new struct
 			result := &NewsCategoryListData15{}
-			n, err := result.Write(data)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("Write() error = %v, wantErr %v", err, tt.wantErr)
+			if err := result.UnmarshalBinary(data); (err != nil) != tt.wantErr {
+				t.Errorf("UnmarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 
 			// Verify the round trip
-			assert.Equal(t, len(data), n)
 			assert.Equal(t, tt.newscat.Type, result.Type)
 			assert.Equal(t, tt.newscat.Name, result.Name)
+			assert.Equal(t, tt.newscat.Count, result.Count)
 			if tt.newscat.Type == NewsCategory {
 				assert.Equal(t, tt.newscat.GUID, result.GUID)
 				assert.Equal(t, tt.newscat.AddSN, result.AddSN)
@@ -841,13 +674,12 @@ func TestNewsCategoryListData15_WriteRead_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestNewsCategoryListData15_Write_PartialData(t *testing.T) {
+func TestNewsCategoryListData15_UnmarshalBinary_Chunks(t *testing.T) {
 	tests := []struct {
-		name       string
-		chunks     [][]byte
-		wantType   [2]byte
-		wantName   string
-		finalBytes int
+		name     string
+		chunks   [][]byte
+		wantType [2]byte
+		wantName string
 	}{
 		{
 			name: "split across type boundary",
@@ -858,9 +690,8 @@ func TestNewsCategoryListData15_Write_PartialData(t *testing.T) {
 				{0x03},             // Name length
 				{0x66, 0x6f, 0x6f}, // Name: "foo"
 			},
-			wantType:   [2]byte{0x00, 0x02},
-			wantName:   "foo",
-			finalBytes: 8, // 1 + 1 + 2 + 1 + 3
+			wantType: [2]byte{0x00, 0x02},
+			wantName: "foo",
 		},
 		{
 			name: "split across name",
@@ -869,22 +700,15 @@ func TestNewsCategoryListData15_Write_PartialData(t *testing.T) {
 				{0x68, 0x65},                   // "he"
 				{0x6c, 0x6c, 0x6f},             // "llo"
 			},
-			wantType:   [2]byte{0x00, 0x02},
-			wantName:   "hello",
-			finalBytes: 10,
+			wantType: [2]byte{0x00, 0x02},
+			wantName: "hello",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// The decoder takes a whole buffer: the chunks decode once joined.
 			newscat := &NewsCategoryListData15{}
-			totalBytes := 0
-			for _, chunk := range tt.chunks {
-				n, err := newscat.Write(chunk)
-				assert.NoError(t, err)
-				assert.Equal(t, len(chunk), n)
-				totalBytes += n
-			}
-			assert.Equal(t, tt.finalBytes, totalBytes)
+			require.NoError(t, newscat.UnmarshalBinary(bytes.Join(tt.chunks, nil)))
 			assert.Equal(t, tt.wantType, newscat.Type)
 			assert.Equal(t, tt.wantName, newscat.Name)
 		})

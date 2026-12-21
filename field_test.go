@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestHello(t *testing.T) {
@@ -101,91 +102,26 @@ func Test_fieldScanner(t *testing.T) {
 	}
 }
 
-func TestField_Read(t *testing.T) {
-	type fields struct {
-		Type       FieldType
-		FieldSize  [2]byte
-		Data       []byte
-		readOffset int
+func TestField_MarshalBinary(t *testing.T) {
+	f := Field{
+		Type:      FieldType{0x00, 0x62},
+		FieldSize: [2]byte{0x00, 0x04},
+		Data:      []byte("hai!"),
 	}
-	type args struct {
-		p []byte
+	want := []byte{
+		0x00, 0x62,
+		0x00, 0x04,
+		0x68, 0x61, 0x69, 0x21,
 	}
-	tests := []struct {
-		name      string
-		fields    fields
-		args      args
-		want      int
-		wantErr   assert.ErrorAssertionFunc
-		wantBytes []byte
-	}{
-		{
-			name: "returns field bytes",
-			fields: fields{
-				Type:      FieldType{0x00, 0x62},
-				FieldSize: [2]byte{0x00, 0x03},
-				Data:      []byte("hai!"),
-			},
-			args: args{
-				p: make([]byte, 512),
-			},
-			want:    8,
-			wantErr: assert.NoError,
-			wantBytes: []byte{
-				0x00, 0x62,
-				0x00, 0x03,
-				0x68, 0x61, 0x69, 0x21,
-			},
-		},
-		{
-			name: "returns field bytes from readOffset",
-			fields: fields{
-				Type:       FieldType{0x00, 0x62},
-				FieldSize:  [2]byte{0x00, 0x03},
-				Data:       []byte("hai!"),
-				readOffset: 4,
-			},
-			args: args{
-				p: make([]byte, 512),
-			},
-			want:    4,
-			wantErr: assert.NoError,
-			wantBytes: []byte{
-				0x68, 0x61, 0x69, 0x21,
-			},
-		},
-		{
-			name: "returns io.EOF when all bytes read",
-			fields: fields{
-				Type:       FieldType{0x00, 0x62},
-				FieldSize:  [2]byte{0x00, 0x03},
-				Data:       []byte("hai!"),
-				readOffset: 8,
-			},
-			args: args{
-				p: make([]byte, 512),
-			},
-			want:      0,
-			wantErr:   assert.Error,
-			wantBytes: []byte{},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := &Field{
-				Type:       tt.fields.Type,
-				FieldSize:  tt.fields.FieldSize,
-				Data:       tt.fields.Data,
-				readOffset: tt.fields.readOffset,
-			}
-			got, err := f.Read(tt.args.p)
-			if !tt.wantErr(t, err, fmt.Sprintf("Read(%v)", tt.args.p)) {
-				return
-			}
-			assert.Equalf(t, tt.want, got, "Read(%v)", tt.args.p)
-			assert.Equalf(t, tt.wantBytes, tt.args.p[:got], "Read(%v)", tt.args.p)
-		})
-	}
+
+	got, err := f.MarshalBinary()
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	// Encoding has no hidden state: a second call returns the same bytes.
+	again, err := f.MarshalBinary()
+	require.NoError(t, err)
+	assert.Equal(t, want, again)
 }
 
 func TestField_DecodeInt(t *testing.T) {

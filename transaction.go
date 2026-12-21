@@ -1,7 +1,6 @@
 package hotline
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -85,8 +84,7 @@ type Transaction struct {
 	ParamCount [2]byte  // Number of the parameters for this transaction
 	Fields     []Field
 
-	ClientID   ClientID // Internal identifier for target client
-	readOffset int      // Internal offset to track read progress
+	ClientID ClientID // Internal identifier for target client
 }
 
 var tranTypeNames = map[TranType]string{
@@ -143,6 +141,11 @@ var tranTypeNames = map[TranType]string{
 	TranDownloadBanner:     "Download banner",
 }
 
+// Name returns the human-readable name of the transaction type, or "" if the type is unknown.
+func (t TranType) Name() string {
+	return tranTypeNames[t]
+}
+
 // NewTransaction creates a new Transaction with the specified type, client, and optional fields.
 func NewTransaction(t TranType, clientID ClientID, fields ...Field) Transaction {
 	transaction := Transaction{
@@ -157,13 +160,12 @@ func NewTransaction(t TranType, clientID ClientID, fields ...Field) Transaction 
 	return transaction
 }
 
-// Write implements io.Writer interface for Transaction.
-// Transactions read from the network are read as complete tokens with a bufio.Scanner, so
-// the arg p is guaranteed to have the full byte payload of a complete transaction.
-func (t *Transaction) Write(p []byte) (n int, err error) {
+// UnmarshalBinary decodes a complete transaction, such as a token from TransactionScanner or the
+// result of ReadTransaction. Bytes after the transaction are ignored.
+func (t *Transaction) UnmarshalBinary(p []byte) error {
 	// Make sure we have the minimum number of bytes for a transaction.
 	if len(p) < 22 {
-		return 0, errors.New("buffer too small")
+		return errors.New("buffer too small")
 	}
 
 	// Read the total size field.
@@ -173,7 +175,7 @@ func (t *Transaction) Write(p []byte) (n int, err error) {
 	// The size fields are untrusted network input; reject sizes that fall outside the buffer
 	// rather than letting the field slice below panic.
 	if tranLen < 22 || tranLen > len(p) {
-		return 0, errors.New("invalid transaction size")
+		return errors.New("invalid transaction size")
 	}
 
 	paramCount := binary.BigEndian.Uint16(p[20:22])
@@ -187,54 +189,46 @@ func (t *Transaction) Write(p []byte) (n int, err error) {
 	copy(t.DataSize[:], p[16:20])
 	copy(t.ParamCount[:], p[20:22])
 
-	scanner := bufio.NewScanner(bytes.NewReader(p[22:tranLen]))
-	scanner.Split(FieldScanner)
-
-	for i := 0; i < int(paramCount); i++ {
-		if !scanner.Scan() {
-			return 0, fmt.Errorf("error scanning field: %w", scanner.Err())
-		}
-
+	t.Fields = nil
+	body := p[22:tranLen]
+	for i := range int(paramCount) {
 		var field Field
-		if _, err := field.Write(scanner.Bytes()); err != nil {
-			return 0, fmt.Errorf("error reading field: %w", err)
+		if err := field.UnmarshalBinary(body); err != nil {
+			return fmt.Errorf("field %d: %w", i, err)
 		}
+		body = body[minFieldLen+len(field.Data):]
 		t.Fields = append(t.Fields, field)
 	}
 
-	if err := scanner.Err(); err != nil {
-		return 0, fmt.Errorf("scanner error: %w", err)
-	}
-
-	return len(p), nil
+	return nil
 }
 
 const tranHeaderLen = 20 // fixed length of transaction fields before the variable length fields
 
-// transactionFramingError contains only lengths, never client payloads or credentials.
-type transactionFramingError struct {
-	reason   string
-	buffered int
-	expected int64
+// TransactionFramingError describes a malformed transaction frame. It contains only lengths, never client payloads or credentials.
+type TransactionFramingError struct {
+	Reason   string
+	Buffered int
+	Expected int64
 }
 
-func (e *transactionFramingError) Error() string {
-	return fmt.Sprintf("%s: buffered %d bytes, expected %d", e.reason, e.buffered, e.expected)
+func (e *TransactionFramingError) Error() string {
+	return fmt.Sprintf("%s: buffered %d bytes, expected %d", e.Reason, e.Buffered, e.Expected)
 }
 
-func (e *transactionFramingError) Unwrap() error {
-	if e.reason == "truncated_transaction" {
+func (e *TransactionFramingError) Unwrap() error {
+	if e.Reason == "truncated_transaction" {
 		return io.ErrUnexpectedEOF
 	}
 	return nil
 }
 
-// transactionScanner implements bufio.SplitFunc for parsing incoming byte slices into complete tokens
-func transactionScanner(data []byte, atEOF bool) (advance int, token []byte, err error) {
+// TransactionScanner implements bufio.SplitFunc for parsing incoming byte slices into complete tokens
+func TransactionScanner(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	// The bytes that contain the size of a transaction are from 12:16, so we need at least 16 bytes
 	if len(data) < 16 {
 		if atEOF && len(data) != 0 {
-			return 0, nil, &transactionFramingError{"truncated_transaction", len(data), 22}
+			return 0, nil, &TransactionFramingError{"truncated_transaction", len(data), 22}
 		}
 		return 0, nil, nil
 	}
@@ -245,11 +239,11 @@ func transactionScanner(data []byte, atEOF bool) (advance int, token []byte, err
 	// so a near-max totalSize can't overflow (uint32 addition would wrap and yield a short length).
 	tranLen := int64(tranHeaderLen) + int64(totalSize)
 	if tranLen < 22 {
-		return 0, nil, &transactionFramingError{"invalid_transaction_size", len(data), tranLen}
+		return 0, nil, &TransactionFramingError{"invalid_transaction_size", len(data), tranLen}
 	}
 	if tranLen > int64(len(data)) {
 		if atEOF {
-			return 0, nil, &transactionFramingError{"truncated_transaction", len(data), tranLen}
+			return 0, nil, &TransactionFramingError{"truncated_transaction", len(data), tranLen}
 		}
 		return 0, nil, nil
 	}
@@ -259,8 +253,49 @@ func transactionScanner(data []byte, atEOF bool) (advance int, token []byte, err
 
 const minFieldLen = 4
 
-// Read implements the io.Reader interface for Transaction
-func (t *Transaction) Read(p []byte) (int, error) {
+// MaxTransactionSize is the largest transaction body ReadTransaction accepts. It is far above any
+// real transaction (a list of tens of thousands of files is a few MiB) and keeps a hostile size
+// field from forcing a huge allocation.
+const MaxTransactionSize = 16 << 20
+
+// ReadTransaction reads the next whole transaction from r and decodes it. Unlike a
+// bufio.Scanner using TransactionScanner, it has no buffer limit below MaxTransactionSize. It
+// returns io.EOF only if r ends before the transaction starts.
+//
+// It allocates the whole transaction, up to MaxTransactionSize, once the header is read: a
+// server reading from untrusted clients may want a lower limit of its own.
+func ReadTransaction(r io.Reader) (*Transaction, error) {
+	header := make([]byte, tranHeaderLen)
+	if _, err := io.ReadFull(r, header); err != nil {
+		return nil, err
+	}
+
+	bodySize := binary.BigEndian.Uint32(header[12:16])
+	if bodySize < 2 {
+		return nil, fmt.Errorf("transaction body of %d bytes is too small for its field count", bodySize)
+	}
+	if bodySize > MaxTransactionSize {
+		return nil, fmt.Errorf("transaction body of %d bytes exceeds the %d byte limit", bodySize, MaxTransactionSize)
+	}
+
+	raw := make([]byte, tranHeaderLen+int(bodySize))
+	copy(raw, header)
+	if _, err := io.ReadFull(r, raw[tranHeaderLen:]); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+
+	var t Transaction
+	if err := t.UnmarshalBinary(raw); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// MarshalBinary encodes the transaction, computing its size and field count from its fields.
+func (t Transaction) MarshalBinary() ([]byte, error) {
 	payloadSize := t.Size()
 
 	fieldCount := make([]byte, 2)
@@ -269,11 +304,11 @@ func (t *Transaction) Read(p []byte) (int, error) {
 	bbuf := new(bytes.Buffer)
 
 	for _, field := range t.Fields {
-		f := field
-		_, err := bbuf.ReadFrom(&f)
+		b, err := field.MarshalBinary()
 		if err != nil {
-			return 0, fmt.Errorf("error reading field: %w", err)
+			return nil, fmt.Errorf("error encoding field: %w", err)
 		}
+		bbuf.Write(b)
 	}
 
 	buf := slices.Concat(
@@ -287,7 +322,7 @@ func (t *Transaction) Read(p []byte) (int, error) {
 		bbuf.Bytes(),
 	)
 
-	return readFrom(p, &t.readOffset, buf)
+	return buf, nil
 }
 
 // Size returns the total size of the transaction payload

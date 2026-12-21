@@ -1,9 +1,10 @@
 package hotline
 
 import (
-	"cmp"
+	"bytes"
 	"encoding/binary"
-	"io"
+	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -12,102 +13,31 @@ var (
 	NewsCategory = [2]byte{0, 3}
 )
 
-type ThreadedNewsMgr interface {
-	ListArticles(newsPath []string) (NewsArtListData, error)
-	GetArticle(newsPath []string, articleID uint32) *NewsArtData
-	DeleteArticle(newsPath []string, articleID uint32, recursive bool) error
-	PostArticle(newsPath []string, parentArticleID uint32, article NewsArtData) error
-	CreateGrouping(newsPath []string, name string, t [2]byte) error
-	GetCategories(paths []string) []NewsCategoryListData15
-	NewsItem(newsPath []string) NewsCategoryListData15
-	DeleteNewsItem(newsPath []string) error
-}
-
-// ThreadedNews contains the top level of threaded news categories, bundles, and articles.
-type ThreadedNews struct {
-	Categories map[string]NewsCategoryListData15 `yaml:"Categories"`
-}
-
-// NewsFeedCategoryState is durable import metadata for a feed-mapped category.
-// It is YAML-only: NewsCategoryListData15.Read explicitly serializes the
-// Hotline protocol fields and therefore never exposes this state to clients.
-type NewsFeedCategoryState struct {
-	SourceURL    string            `yaml:"SourceURL"`
-	ETag         string            `yaml:"ETag,omitempty"`
-	LastModified string            `yaml:"LastModified,omitempty"`
-	Imported     map[string]uint32 `yaml:"Imported"`
-}
-
+// NewsCategoryListData15 is an entry in the reply to TranGetNewsCatNameList: a news bundle or
+// category inside the requested news path.
 type NewsCategoryListData15 struct {
-	Type      [2]byte                           `yaml:"Type,flow"` // Bundle (2) or category (3)
-	Name      string                            `yaml:"Name"`
-	Articles  map[uint32]*NewsArtData           `yaml:"Articles"` // Optional, if Type is Category
-	SubCats   map[string]NewsCategoryListData15 `yaml:"SubCats"`
-	FeedState *NewsFeedCategoryState            `yaml:"FeedState,omitempty"`
-	GUID      [16]byte                          `yaml:"-"` // What does this do?  Undocumented and seeming unused.
-	AddSN     [4]byte                           `yaml:"-"` // What does this do?  Undocumented and seeming unused.
-	DeleteSN  [4]byte                           `yaml:"-"` // What does this do?  Undocumented and seeming unused.
-
-	readOffset  int    // Internal offset to track read progress
-	writeOffset int    // Internal offset to track write progress
-	writeBuf    []byte // Buffer for accumulating partial writes
+	Type     [2]byte  // NewsBundle or NewsCategory
+	Count    uint16   // Number of items (articles, or bundles and categories) the entry holds
+	GUID     [16]byte // Categories only. Undocumented and seemingly unused.
+	AddSN    [4]byte  // Categories only. Undocumented and seemingly unused.
+	DeleteSN [4]byte  // Categories only. Undocumented and seemingly unused.
+	Name     string
 }
 
-func (newscat *NewsCategoryListData15) GetNewsArtListData() (NewsArtListData, error) {
-	var newsArts []NewsArtList
-	var newsArtsPayload []byte
-
-	for i, art := range newscat.Articles {
-		id := make([]byte, 4)
-		binary.BigEndian.PutUint32(id, i) // The article's map key in the Articles map is its ID.
-
-		newsArts = append(newsArts, NewsArtList{
-			ID:          [4]byte(id),
-			TimeStamp:   art.Date,
-			ParentID:    art.ParentArt,
-			Title:       []byte(art.Title),
-			Poster:      []byte(art.Poster),
-			ArticleSize: art.DataSize(),
-		})
-	}
-
-	// Sort the articles by ID.  This is important for displaying the message threading correctly on the client side.
-	slices.SortFunc(newsArts, func(a, b NewsArtList) int {
-		return cmp.Compare(
-			binary.BigEndian.Uint32(a.ID[:]),
-			binary.BigEndian.Uint32(b.ID[:]),
-		)
-	})
-
-	for _, v := range newsArts {
-		b, err := io.ReadAll(&v)
-		if err != nil {
-			return NewsArtListData{}, err
-		}
-		newsArtsPayload = append(newsArtsPayload, b...)
-	}
-
-	return NewsArtListData{
-		Count:       len(newsArts),
-		Name:        []byte{},
-		Description: []byte{},
-		NewsArtList: newsArtsPayload,
-	}, nil
-}
-
-// NewsArtData represents an individual news article.
+// NewsArtData holds the fields of a news article as a TranGetNewsArtData reply carries them.
 type NewsArtData struct {
-	Title         string  `yaml:"Title"`
-	Poster        string  `yaml:"Poster"`
-	Date          [8]byte `yaml:"Date,flow"`
-	PrevArt       [4]byte `yaml:"PrevArt,flow"`
-	NextArt       [4]byte `yaml:"NextArt,flow"`
-	ParentArt     [4]byte `yaml:"ParentArt,flow"`
-	FirstChildArt [4]byte `yaml:"FirstChildArtArt,flow"`
-	DataFlav      []byte  `yaml:"-"` // MIME type string.  Always "text/plain".
-	Data          string  `yaml:"Data"`
+	Title         string
+	Poster        string
+	Date          [8]byte
+	PrevArt       [4]byte
+	NextArt       [4]byte
+	ParentArt     [4]byte
+	FirstChildArt [4]byte
+	DataFlav      []byte // MIME type string. Always "text/plain".
+	Data          string
 }
 
+// DataSize returns the length of the article text as a 2-byte protocol value.
 func (art *NewsArtData) DataSize() [2]byte {
 	dataLen := make([]byte, 2)
 	binary.BigEndian.PutUint16(dataLen, uint16(len(art.Data)))
@@ -115,19 +45,17 @@ func (art *NewsArtData) DataSize() [2]byte {
 	return [2]byte(dataLen)
 }
 
+// NewsArtListData is the list of articles in a news category, sent in reply to
+// TranGetNewsArtNameList.
 type NewsArtListData struct {
-	ID          [4]byte `yaml:"Type"`
-	Name        []byte  `yaml:"Name"`
-	Description []byte  `yaml:"Description"` // not used?
-	NewsArtList []byte  // List of articles			Optional (if article count > 0)
+	ID          [4]byte
+	Name        []byte
+	Description []byte // not used?
+	NewsArtList []byte // Encoded NewsArtList entries, one per article
 	Count       int
-
-	readOffset  int    // Internal offset to track read progress
-	writeOffset int    // Internal offset to track write progress
-	writeBuf    []byte // Buffer for accumulating partial writes
 }
 
-func (nald *NewsArtListData) Read(p []byte) (int, error) {
+func (nald NewsArtListData) MarshalBinary() ([]byte, error) {
 	count := make([]byte, 4)
 	binary.BigEndian.PutUint32(count, uint32(nald.Count))
 
@@ -141,83 +69,42 @@ func (nald *NewsArtListData) Read(p []byte) (int, error) {
 		nald.NewsArtList,
 	)
 
-	return readFrom(p, &nald.readOffset, buf)
+	return buf, nil
 }
 
-func (nald *NewsArtListData) Write(p []byte) (int, error) {
-	// Accumulate incoming bytes into the write buffer
-	nald.writeBuf = append(nald.writeBuf, p...)
-	bytesConsumed := len(p)
-
-	// If we've already parsed the header (writeOffset > 0), just accumulate article list data
-	if nald.writeOffset > 0 {
-		// Append new data to existing NewsArtList
-		nald.NewsArtList = append(nald.NewsArtList, p...)
-		return bytesConsumed, nil
-	}
-
+// UnmarshalBinary decodes a news article list.
+func (nald *NewsArtListData) UnmarshalBinary(p []byte) error {
 	// Minimum size: ID(4) + Count(4) + NameLen(1) + DescLen(1) = 10 bytes
-	if len(nald.writeBuf) < 10 {
-		return bytesConsumed, nil // Need more data
+	if len(p) < 10 {
+		return fmt.Errorf("news article list too short: %d bytes", len(p))
 	}
 
-	offset := 0
+	copy(nald.ID[:], p[0:4])
+	nald.Count = int(binary.BigEndian.Uint32(p[4:8]))
+	offset := 8
 
-	// Read ID (4 bytes)
-	copy(nald.ID[:], nald.writeBuf[offset:offset+4])
-	offset += 4
-
-	// Read Count (4 bytes)
-	nald.Count = int(binary.BigEndian.Uint32(nald.writeBuf[offset : offset+4]))
-	offset += 4
-
-	// Read Name length (1 byte)
-	nameLen := int(nald.writeBuf[offset])
-	offset += 1
-
-	// Check if we have enough data for Name
-	if len(nald.writeBuf) < offset+nameLen {
-		return bytesConsumed, nil // Need more data
+	nameLen := int(p[offset])
+	offset++
+	if len(p) < offset+nameLen+1 {
+		return errors.New("news article list name overruns buffer")
 	}
-
-	// Read Name (nameLen bytes)
-	nald.Name = make([]byte, nameLen)
-	copy(nald.Name, nald.writeBuf[offset:offset+nameLen])
+	nald.Name = bytes.Clone(p[offset : offset+nameLen])
 	offset += nameLen
 
-	// Check if we have Description length byte
-	if len(nald.writeBuf) < offset+1 {
-		return bytesConsumed, nil // Need more data
+	descLen := int(p[offset])
+	offset++
+	if len(p) < offset+descLen {
+		return errors.New("news article list description overruns buffer")
 	}
-
-	// Read Description length (1 byte)
-	descLen := int(nald.writeBuf[offset])
-	offset += 1
-
-	// Check if we have enough data for Description
-	if len(nald.writeBuf) < offset+descLen {
-		return bytesConsumed, nil // Need more data
-	}
-
-	// Read Description (descLen bytes)
-	nald.Description = make([]byte, descLen)
-	copy(nald.Description, nald.writeBuf[offset:offset+descLen])
+	nald.Description = bytes.Clone(p[offset : offset+descLen])
 	offset += descLen
 
-	// Read remaining bytes as NewsArtList
-	if len(nald.writeBuf) > offset {
-		nald.NewsArtList = make([]byte, len(nald.writeBuf)-offset)
-		copy(nald.NewsArtList, nald.writeBuf[offset:])
-	} else {
+	nald.NewsArtList = bytes.Clone(p[offset:])
+	if nald.NewsArtList == nil {
 		nald.NewsArtList = []byte{}
 	}
 
-	// Mark that we've successfully parsed the header
-	nald.writeOffset = offset
-	// Clear the buffer as we've successfully parsed all data
-	nald.writeBuf = nil
-
-	return bytesConsumed, nil
+	return nil
 }
 
 // NewsArtList is a summarized version of a NewArtData record for display in list view
@@ -231,12 +118,10 @@ type NewsArtList struct {
 	Title []byte // string
 	// Poster size	1
 	// Poster	Poster string
-	Poster     []byte
-	FlavorList []NewsFlavorList
-	// Flavor list…			Optional (if flavor count > 0)
+	Poster []byte
+	// Flavor list: always the single NewsFlavor, so it is not stored.
 	ArticleSize [2]byte // Size 2
 
-	readOffset int // Internal offset to track read progress
 }
 
 var (
@@ -244,7 +129,7 @@ var (
 	NewsFlavorCount = []byte{0, 1}         // NewsFlavorCount is always 1
 )
 
-func (nal *NewsArtList) Read(p []byte) (int, error) {
+func (nal NewsArtList) MarshalBinary() ([]byte, error) {
 	out := slices.Concat(
 		nal.ID[:],
 		nal.TimeStamp[:],
@@ -260,18 +145,12 @@ func (nal *NewsArtList) Read(p []byte) (int, error) {
 		nal.ArticleSize[:],
 	)
 
-	return readFrom(p, &nal.readOffset, out)
+	return out, nil
 }
 
-type NewsFlavorList struct {
-	// Flavor size	1
-	// Flavor text	size		MIME type string
-	// Article size	2
-}
-
-func (newscat *NewsCategoryListData15) Read(p []byte) (int, error) {
-	count := make([]byte, 2)
-	binary.BigEndian.PutUint16(count, uint16(len(newscat.Articles)+len(newscat.SubCats)))
+// MarshalBinary encodes the category list entry.
+func (newscat NewsCategoryListData15) MarshalBinary() ([]byte, error) {
+	count := binary.BigEndian.AppendUint16(nil, newscat.Count)
 
 	out := slices.Concat(
 		newscat.Type[:],
@@ -289,73 +168,41 @@ func (newscat *NewsCategoryListData15) Read(p []byte) (int, error) {
 		[]byte(newscat.Name),
 	)
 
-	return readFrom(p, &newscat.readOffset, out)
+	return out, nil
 }
 
-func (newscat *NewsCategoryListData15) Write(p []byte) (int, error) {
-	// Accumulate incoming bytes into the write buffer
-	newscat.writeBuf = append(newscat.writeBuf, p...)
-	bytesConsumed := len(p)
-
+// UnmarshalBinary decodes a news category list entry.
+func (newscat *NewsCategoryListData15) UnmarshalBinary(p []byte) error {
 	// Minimum size: Type(2) + Count(2) + NameLen(1) = 5 bytes
-	if len(newscat.writeBuf) < 5 {
-		return bytesConsumed, nil // Need more data
+	if len(p) < 5 {
+		return fmt.Errorf("news category entry too short: %d bytes", len(p))
 	}
 
-	offset := 0
+	copy(newscat.Type[:], p[0:2])
+	newscat.Count = binary.BigEndian.Uint16(p[2:4])
+	offset := 4
 
-	// Read Type (2 bytes)
-	copy(newscat.Type[:], newscat.writeBuf[offset:offset+2])
-	offset += 2
-
-	// Read count (2 bytes) - stored but not directly used as it's derived from maps
-	_ = binary.BigEndian.Uint16(newscat.writeBuf[offset : offset+2])
-	offset += 2
-
-	// If Type is NewsCategory, read GUID, AddSN, DeleteSN
 	if newscat.Type == NewsCategory {
-		// Need additional 24 bytes: GUID(16) + AddSN(4) + DeleteSN(4)
-		if len(newscat.writeBuf) < offset+24 {
-			return bytesConsumed, nil // Need more data
+		// GUID(16) + AddSN(4) + DeleteSN(4), then the name length
+		if len(p) < offset+24+1 {
+			return errors.New("news category entry too short for its serial numbers")
 		}
-
-		copy(newscat.GUID[:], newscat.writeBuf[offset:offset+16])
+		copy(newscat.GUID[:], p[offset:offset+16])
 		offset += 16
-
-		copy(newscat.AddSN[:], newscat.writeBuf[offset:offset+4])
+		copy(newscat.AddSN[:], p[offset:offset+4])
 		offset += 4
-
-		copy(newscat.DeleteSN[:], newscat.writeBuf[offset:offset+4])
+		copy(newscat.DeleteSN[:], p[offset:offset+4])
 		offset += 4
 	}
 
-	// Read name length (1 byte)
-	if len(newscat.writeBuf) < offset+1 {
-		return bytesConsumed, nil // Need more data
+	nameLen := int(p[offset])
+	offset++
+	if len(p) < offset+nameLen {
+		return errors.New("news category name overruns buffer")
 	}
-	nameLen := int(newscat.writeBuf[offset])
-	offset += 1
+	newscat.Name = string(p[offset : offset+nameLen])
 
-	// Read name (nameLen bytes)
-	if len(newscat.writeBuf) < offset+nameLen {
-		return bytesConsumed, nil // Need more data
-	}
-	newscat.Name = string(newscat.writeBuf[offset : offset+nameLen])
-	offset += nameLen
-
-	// Initialize maps if needed
-	if newscat.Articles == nil {
-		newscat.Articles = make(map[uint32]*NewsArtData)
-	}
-	if newscat.SubCats == nil {
-		newscat.SubCats = make(map[string]NewsCategoryListData15)
-	}
-
-	// Clear the buffer as we've successfully parsed all expected data
-	newscat.writeBuf = newscat.writeBuf[offset:]
-	newscat.writeOffset = offset
-
-	return bytesConsumed, nil
+	return nil
 }
 
 func (newscat *NewsCategoryListData15) nameLen() []byte {

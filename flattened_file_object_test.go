@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -190,7 +189,7 @@ func TestFlatFileInformationFork_SetCommentLengthLimits(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, len(tc.comment), int(binary.BigEndian.Uint16(ffif.CommentSize[:])))
-			encoded, err := io.ReadAll(&ffif)
+			encoded, err := ffif.MarshalBinary()
 			require.NoError(t, err)
 			var decoded FlatFileInformationFork
 			require.NoError(t, decoded.UnmarshalBinary(encoded))
@@ -224,7 +223,7 @@ func TestFlattenedFileObject_TransferSize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ffo := &flattenedFileObject{}
+			ffo := &FlattenedFileObject{}
 
 			binary.BigEndian.PutUint32(ffo.FlatFileDataForkHeader.DataSize[:], tt.dataSize)
 			binary.BigEndian.PutUint32(ffo.FlatFileResForkHeader.DataSize[:], tt.resForkSize)
@@ -243,4 +242,19 @@ func TestFlattenedFileObject_TransferSize(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFlattenedFileObject_ReadFromCountsBytes(t *testing.T) {
+	ffo := FlattenedFileObject{
+		FlatFileHeader:          FlatFileHeader{Format: FormatFILP, Version: [2]byte{0, 1}, ForkCount: [2]byte{0, 2}},
+		FlatFileInformationFork: NewFlatFileInformationFork("a.txt", [8]byte{}, "TEXT", "ttxt"),
+	}
+	b, err := ffo.MarshalBinary()
+	require.NoError(t, err)
+
+	var decoded FlattenedFileObject
+	n, err := decoded.ReadFrom(bytes.NewReader(append(b, "data"...)))
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(b)), n, "ReadFrom stops after the data fork header")
+	assert.Equal(t, []byte("a.txt"), decoded.FlatFileInformationFork.Name)
 }

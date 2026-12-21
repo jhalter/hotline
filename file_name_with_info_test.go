@@ -1,7 +1,6 @@
 package hotline
 
 import (
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,7 +48,7 @@ func TestFileNameWithInfo_MarshalBinary(t *testing.T) {
 				FileNameWithInfoHeader: tt.fields.fileNameWithInfoHeader,
 				Name:                   tt.fields.name,
 			}
-			gotData, err := io.ReadAll(f)
+			gotData, err := f.MarshalBinary()
 			if (err != nil) != tt.wantErr {
 				t.Errorf("MarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -109,7 +108,7 @@ func TestFileNameWithInfo_UnmarshalBinary(t *testing.T) {
 				FileNameWithInfoHeader: tt.fields.fileNameWithInfoHeader,
 				Name:                   tt.fields.name,
 			}
-			if _, err := f.Write(tt.args.data); (err != nil) != tt.wantErr {
+			if err := f.UnmarshalBinary(tt.args.data); (err != nil) != tt.wantErr {
 				t.Errorf("Write() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if !assert.Equal(t, tt.want, f) {

@@ -1,7 +1,6 @@
 package hotline
 
 import (
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,21 +27,21 @@ func FuzzFieldScanner(f *testing.F) {
 	})
 }
 
-// FuzzFieldWrite feeds raw untrusted bytes to the Field decoder. If decoding succeeds,
+// FuzzFieldUnmarshal feeds raw untrusted bytes to the Field decoder. If decoding succeeds,
 // re-encoding must reproduce exactly the bytes that were consumed.
-func FuzzFieldWrite(f *testing.F) {
+func FuzzFieldUnmarshal(f *testing.F) {
 	f.Add([]byte{0x00, 0x65, 0x00, 0x03, 0x68, 0x61, 0x69}) // FieldData "hai"
 	f.Add([]byte{0x00, 0x65, 0x00, 0x00})                   // empty data
 	f.Add([]byte{0x00, 0x65, 0xff, 0xff, 0x00})             // declared size overruns buffer
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var field Field
-		n, err := field.Write(data)
-		if err != nil {
+		if err := field.UnmarshalBinary(data); err != nil {
 			return
 		}
+		n := minFieldLen + len(field.Data) // the bytes the field occupies
 
-		encoded, err := io.ReadAll(&field)
+		encoded, err := field.MarshalBinary()
 		require.NoError(t, err)
 		assert.Equal(t, data[:n], encoded, "re-encoding a decoded field must reproduce the consumed bytes")
 	})
@@ -61,13 +60,11 @@ func TestField_RoundTrip(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			encoded, err := io.ReadAll(&tt.field)
+			encoded, err := tt.field.MarshalBinary()
 			require.NoError(t, err)
 
 			var decoded Field
-			n, err := decoded.Write(encoded)
-			require.NoError(t, err)
-			assert.Equal(t, len(encoded), n)
+			require.NoError(t, decoded.UnmarshalBinary(encoded))
 			assert.Equal(t, tt.field.Type, decoded.Type)
 			assert.Equal(t, tt.field.FieldSize, decoded.FieldSize)
 			assert.Equal(t, tt.field.Data, decoded.Data)

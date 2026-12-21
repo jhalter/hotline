@@ -1,7 +1,6 @@
 package hotline
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -16,14 +15,12 @@ const flatFileInfoForkMinLen = 72
 // the fixed-size fields plus the maximum name and comment (both uint16-length-prefixed).
 const flatFileInfoForkMaxLen = flatFileInfoForkMinLen + 65535 + 2 + 65535
 
-type flattenedFileObject struct {
+type FlattenedFileObject struct {
 	FlatFileHeader                FlatFileHeader
 	FlatFileInformationForkHeader FlatFileForkHeader
 	FlatFileInformationFork       FlatFileInformationFork
 	FlatFileDataForkHeader        FlatFileForkHeader
 	FlatFileResForkHeader         FlatFileForkHeader
-
-	readOffset int // Internal offset to track read progress
 }
 
 // FlatFileHeader is the first section of a "Flattened File Object".  All fields have static values.
@@ -49,7 +46,6 @@ type FlatFileInformationFork struct {
 	CommentSize      [2]byte // Length of the comment
 	Comment          []byte  // File comment
 
-	readOffset int // Internal offset to track read progress
 }
 
 func NewFlatFileInformationFork(fileName string, modifyTime [8]byte, typeSignature string, creatorSignature string) FlatFileInformationFork {
@@ -113,11 +109,9 @@ func (ffif *FlatFileInformationFork) Size() [4]byte {
 	return size
 }
 
-func (ffo *flattenedFileObject) TransferSize(offset int64) []byte {
-	ffoCopy := *ffo
-
-	// get length of the flattenedFileObject, including the info fork
-	b, _ := io.ReadAll(&ffoCopy)
+func (ffo *FlattenedFileObject) TransferSize(offset int64) []byte {
+	// get length of the FlattenedFileObject, including the info fork
+	b, _ := ffo.MarshalBinary()
 	payloadSize := len(b)
 
 	// length of data fork
@@ -146,7 +140,8 @@ type FlatFileForkHeader struct {
 	DataSize        [4]byte
 }
 
-func (ffif *FlatFileInformationFork) Read(p []byte) (int, error) {
+// MarshalBinary encodes the information fork.
+func (ffif FlatFileInformationFork) MarshalBinary() ([]byte, error) {
 	buf := slices.Concat(
 		ffif.Platform[:],
 		ffif.TypeSignature[:],
@@ -163,17 +158,10 @@ func (ffif *FlatFileInformationFork) Read(p []byte) (int, error) {
 		ffif.Comment,
 	)
 
-	return readFrom(p, &ffif.readOffset, buf)
+	return buf, nil
 }
 
-// Write implements the io.Writer interface for FlatFileInformationFork
-func (ffif *FlatFileInformationFork) Write(p []byte) (int, error) {
-	if err := ffif.UnmarshalBinary(p); err != nil {
-		return 0, err
-	}
-	return len(p), nil
-}
-
+// UnmarshalBinary decodes an information fork.
 func (ffif *FlatFileInformationFork) UnmarshalBinary(b []byte) error {
 	if len(b) < flatFileInfoForkMinLen {
 		return fmt.Errorf("flat file information fork too short: %d bytes, need at least %d", len(b), flatFileInfoForkMinLen)
@@ -216,8 +204,9 @@ func (ffif *FlatFileInformationFork) UnmarshalBinary(b []byte) error {
 	return nil
 }
 
-// Read implements the io.Reader interface for flattenedFileObject
-func (ffo *flattenedFileObject) Read(p []byte) (int, error) {
+// MarshalBinary encodes the flattened file object up to and including the data fork header. The
+// fork data, and the resource fork that may follow it, are sent separately.
+func (ffo FlattenedFileObject) MarshalBinary() ([]byte, error) {
 	buf := slices.Concat(
 		ffo.FlatFileHeader.Format[:],
 		ffo.FlatFileHeader.Version[:],
@@ -246,45 +235,58 @@ func (ffo *flattenedFileObject) Read(p []byte) (int, error) {
 		ffo.FlatFileDataForkHeader.DataSize[:],
 	)
 
-	return readFrom(p, &ffo.readOffset, buf)
+	return buf, nil
 }
 
-func (ffo *flattenedFileObject) ReadFrom(r io.Reader) (int64, error) {
-	var n int64
+// ReadFrom decodes a flattened file object from r, reading up to and including the data fork
+// header. It leaves the fork data in r for the caller to copy.
+func (ffo *FlattenedFileObject) ReadFrom(r io.Reader) (int64, error) {
+	cr := &countingReader{r: r}
 
-	if err := binary.Read(r, binary.BigEndian, &ffo.FlatFileHeader); err != nil {
-		return n, err
+	if err := binary.Read(cr, binary.BigEndian, &ffo.FlatFileHeader); err != nil {
+		return cr.n, err
 	}
 
-	if err := binary.Read(r, binary.BigEndian, &ffo.FlatFileInformationForkHeader); err != nil {
-		return n, err
+	if err := binary.Read(cr, binary.BigEndian, &ffo.FlatFileInformationForkHeader); err != nil {
+		return cr.n, err
 	}
 
 	dataLen := binary.BigEndian.Uint32(ffo.FlatFileInformationForkHeader.DataSize[:])
 	if dataLen > flatFileInfoForkMaxLen {
-		return n, fmt.Errorf("flat file information fork size %d exceeds maximum %d", dataLen, flatFileInfoForkMaxLen)
+		return cr.n, fmt.Errorf("flat file information fork size %d exceeds maximum %d", dataLen, flatFileInfoForkMaxLen)
 	}
 	ffifBuf := make([]byte, dataLen)
-	if _, err := io.ReadFull(r, ffifBuf); err != nil {
-		return n, err
+	if _, err := io.ReadFull(cr, ffifBuf); err != nil {
+		return cr.n, err
 	}
 
-	_, err := io.Copy(&ffo.FlatFileInformationFork, bytes.NewReader(ffifBuf))
-	if err != nil {
-		return n, err
+	if err := ffo.FlatFileInformationFork.UnmarshalBinary(ffifBuf); err != nil {
+		return cr.n, err
 	}
 
-	if err := binary.Read(r, binary.BigEndian, &ffo.FlatFileDataForkHeader); err != nil {
-		return n, err
+	if err := binary.Read(cr, binary.BigEndian, &ffo.FlatFileDataForkHeader); err != nil {
+		return cr.n, err
 	}
 
-	return n, nil
+	return cr.n, nil
 }
 
-func (ffo *flattenedFileObject) dataSize() int64 {
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func (ffo *FlattenedFileObject) dataSize() int64 {
 	return int64(binary.BigEndian.Uint32(ffo.FlatFileDataForkHeader.DataSize[:]))
 }
 
-func (ffo *flattenedFileObject) rsrcSize() int64 {
+func (ffo *FlattenedFileObject) rsrcSize() int64 {
 	return int64(binary.BigEndian.Uint32(ffo.FlatFileResForkHeader.DataSize[:]))
 }
