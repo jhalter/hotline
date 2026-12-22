@@ -34,3 +34,22 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Fuzz
+        run: make fuzz FUZZTIME=30s
+      # A failing input is written to testdata/fuzz: commit it there to replay it in every go test.
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures
+          path: testdata/fuzz
+          if-no-files-found: ignore

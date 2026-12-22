@@ -46,6 +46,7 @@ func FuzzFilePathUnmarshal(f *testing.F) {
 	f.Add([]byte{0, 1, 0, 0, 1, 'x'})
 	f.Add([]byte{0, 1, 0, 0, 255})
 	f.Add(append([]byte{0, 1, 0, 0, 255}, bytes.Repeat([]byte{'x'}, 255)...))
+	f.Add([]byte{0, 2, 0, 0, 1, 'x', '0', '0', 1, 'y'}) // reserved bytes that are not zero
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var fp FilePath
 		err := fp.UnmarshalBinary(data)
@@ -56,9 +57,16 @@ func FuzzFilePathUnmarshal(f *testing.F) {
 		if len(data) == 0 {
 			return // the root path, which has no encoded form of its own
 		}
-		// Whatever decodes re-encodes to the bytes it came from, less any trailing data.
+		// Whatever decodes re-encodes to the bytes it came from, less any trailing data, and with
+		// each item's reserved bytes, which decoding ignores, written as zeros.
 		b, err := fp.MarshalBinary()
 		require.NoError(t, err)
-		require.Equal(t, data[:len(b)], b)
+		want := bytes.Clone(data[:len(b)])
+		off := 2 // past the item count
+		for _, item := range fp.Items {
+			clear(want[off : off+2])
+			off += filePathItemHeaderLen + len(item.Name)
+		}
+		require.Equal(t, want, b)
 	})
 }
