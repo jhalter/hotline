@@ -1,127 +1,13 @@
 package hotline
 
 import (
-	"bufio"
 	"bytes"
-	"fmt"
-	"io"
 	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func Test_fieldScanner(t *testing.T) {
-	type args struct {
-		data []byte
-		in1  bool
-	}
-	tests := []struct {
-		name        string
-		args        args
-		wantAdvance int
-		wantToken   []byte
-		wantErr     assert.ErrorAssertionFunc
-	}{
-		{
-			name: "when too few bytes are provided to read the field size",
-			args: args{
-				data: []byte{},
-				in1:  false,
-			},
-			wantAdvance: 0,
-			wantToken:   []byte(nil),
-			wantErr:     assert.NoError,
-		},
-		{
-			name: "when too few bytes are provided to read the full payload",
-			args: args{
-				data: []byte{
-					0, 1,
-					0, 4,
-					0, 0,
-				},
-				in1: false,
-			},
-			wantAdvance: 0,
-			wantToken:   []byte(nil),
-			wantErr:     assert.NoError,
-		},
-		{
-			name: "when a full field is provided",
-			args: args{
-				data: []byte{
-					0, 1,
-					0, 4,
-					0, 0,
-					0, 0,
-				},
-				in1: false,
-			},
-			wantAdvance: 8,
-			wantToken: []byte{
-				0, 1,
-				0, 4,
-				0, 0,
-				0, 0,
-			},
-			wantErr: assert.NoError,
-		},
-		{
-			name: "when a full field plus extra bytes are provided",
-			args: args{
-				data: []byte{
-					0, 1,
-					0, 4,
-					0, 0,
-					0, 0,
-					1, 1,
-				},
-				in1: false,
-			},
-			wantAdvance: 8,
-			wantToken: []byte{
-				0, 1,
-				0, 4,
-				0, 0,
-				0, 0,
-			},
-			wantErr: assert.NoError,
-		},
-		{
-			name:        "when the input ends inside a field's header",
-			args:        args{data: []byte{0, 1, 0}, in1: true},
-			wantAdvance: 0,
-			wantToken:   nil,
-			wantErr:     unexpectedEOF,
-		},
-		{
-			name:        "when the input ends inside a field's data",
-			args:        args{data: []byte{0, 1, 0, 4, 0, 0}, in1: true},
-			wantAdvance: 0,
-			wantToken:   nil,
-			wantErr:     unexpectedEOF,
-		},
-		{
-			name:        "when the input ends with no data left",
-			args:        args{data: []byte{}, in1: true},
-			wantAdvance: 0,
-			wantToken:   nil,
-			wantErr:     assert.NoError,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotAdvance, gotToken, err := FieldScanner(tt.args.data, tt.args.in1)
-			if !tt.wantErr(t, err, fmt.Sprintf("FieldScanner(%v, %v)", tt.args.data, tt.args.in1)) {
-				return
-			}
-			assert.Equalf(t, tt.wantAdvance, gotAdvance, "FieldScanner(%v, %v)", tt.args.data, tt.args.in1)
-			assert.Equalf(t, tt.wantToken, gotToken, "FieldScanner(%v, %v)", tt.args.data, tt.args.in1)
-		})
-	}
-}
 
 func TestField_MarshalBinary(t *testing.T) {
 	f := Field{
@@ -280,23 +166,6 @@ func TestField_DecodeNewsPath(t *testing.T) {
 	}
 }
 
-// unexpectedEOF asserts that err wraps io.ErrUnexpectedEOF.
-func unexpectedEOF(t assert.TestingT, err error, msgAndArgs ...interface{}) bool {
-	return assert.ErrorIs(t, err, io.ErrUnexpectedEOF, msgAndArgs...)
-}
-
-// TestFieldScannerReportsTruncatedFieldThroughScanner checks that a bufio.Scanner using
-// FieldScanner stops with an error, instead of dropping a cut-short field.
-func TestFieldScannerReportsTruncatedFieldThroughScanner(t *testing.T) {
-	scanner := bufio.NewScanner(bytes.NewReader([]byte{0, 1, 0, 2, 'h', 'i', 0, 2, 0, 9, 'x'}))
-	scanner.Split(FieldScanner)
-
-	require.True(t, scanner.Scan())
-	assert.Equal(t, []byte{0, 1, 0, 2, 'h', 'i'}, scanner.Bytes())
-	assert.False(t, scanner.Scan())
-	assert.ErrorIs(t, scanner.Err(), io.ErrUnexpectedEOF)
-}
-
 // A news path declaring more items than its bytes can hold is refused without allocating for the
 // count it declares.
 func TestField_DecodeNewsPathAllocatesForTheBytesPresent(t *testing.T) {
@@ -312,4 +181,65 @@ func TestField_DecodeNewsPathAllocatesForTheBytesPresent(t *testing.T) {
 	}
 	runtime.ReadMemStats(&stats)
 	assert.Less(t, (stats.TotalAlloc-before)/10, uint64(64<<10), "bytes allocated per decode")
+}
+
+func TestMarshalFields(t *testing.T) {
+	got, err := MarshalFields([]Field{NewField(FieldUserName, []byte("Al")), NewField(FieldUserPassword, nil)})
+	require.NoError(t, err)
+	assert.Equal(t, []byte{
+		0, 2, // field count
+		0, 102, 0, 2, 'A', 'l',
+		0, 106, 0, 0,
+	}, got)
+
+	got, err = MarshalFields(nil)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{0, 0}, got, "an empty list is its count alone")
+}
+
+func TestMarshalFields_RejectsWhatItCannotEncode(t *testing.T) {
+	_, err := MarshalFields([]Field{{Type: FieldData, Data: make([]byte, 65536)}})
+	require.Error(t, err, "field data over 65535 bytes")
+
+	_, err = MarshalFields(make([]Field, 65536))
+	require.Error(t, err, "more fields than the count can declare")
+
+	b, err := MarshalFields(make([]Field, 65535))
+	require.NoError(t, err)
+	fields, err := UnmarshalFields(b)
+	require.NoError(t, err)
+	assert.Len(t, fields, 65535)
+}
+
+func TestUnmarshalFields(t *testing.T) {
+	want := []Field{
+		NewField(FieldUserLogin, []byte("al")),
+		NewField(FieldUserPassword, nil),
+		NewField(FieldData, bytes.Repeat([]byte{'x'}, 65535)),
+	}
+	b, err := MarshalFields(want)
+	require.NoError(t, err)
+
+	got, err := UnmarshalFields(append(bytes.Clone(b), "trailing"...))
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.NotNil(t, got[1].Data, "present but empty")
+
+	clear(b)
+	assert.Equal(t, want, got, "decoded fields do not alias the input")
+
+	got, err = UnmarshalFields([]byte{0, 0})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+// A list cut short anywhere is an error, and none of its fields are returned.
+func TestUnmarshalFields_Truncated(t *testing.T) {
+	b, err := MarshalFields([]Field{NewField(FieldUserLogin, []byte("al")), NewField(FieldUserName, []byte("Al"))})
+	require.NoError(t, err)
+	for cut := range len(b) {
+		fields, err := UnmarshalFields(b[:cut])
+		assert.Error(t, err, "prefix of %d of %d bytes", cut, len(b))
+		assert.Nil(t, fields, "prefix of %d of %d bytes", cut, len(b))
+	}
 }

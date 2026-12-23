@@ -61,8 +61,8 @@ func walkFolder(root string, fn func(fullPath, relPath string, d fs.DirEntry) er
 }
 
 // ServeFolderDownload sends the folder at root to a client over rw, as a server does once it
-// has read the HTXF handshake for a folder download. It honors the client's request to skip or
-// resume each file.
+// has read the hotline.TransferHeader for a folder download. It honors the client's request to
+// skip or resume each file.
 func ServeFolderDownload(rw io.ReadWriter, root string) error {
 	action := make([]byte, 2)
 	if _, err := io.ReadFull(rw, action); err != nil {
@@ -163,8 +163,8 @@ func FileObject(name string, info fs.FileInfo, dataSize int64) (*hotline.Flatten
 }
 
 // ReceiveFolderUpload receives itemCount items from a client into the folder at root, as a
-// server does once it has read the HTXF handshake for a folder upload. It creates root if
-// needed, skips files already present in full and asks the client to resume files that have a
+// server does once it has read the hotline.TransferHeader for a folder upload. It creates root
+// if needed, skips files already present in full and asks the client to resume files that have a
 // partial copy named with IncompleteSuffix.
 func ReceiveFolderUpload(rw io.ReadWriter, root string, itemCount int) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {

@@ -20,6 +20,7 @@ func TestUnmarshalBinary_Truncated(t *testing.T) {
 	resume := FileResumeData{Forks: []ForkInfo{{Fork: ForkTypeDATA, Offset: 1}}}
 	forkHeader := FlatFileForkHeader{ForkType: ForkTypeDATA, DataSize: 1}
 	category := NewsCategoryListData15{Type: NewsCategory, Name: "General"}
+	transfer := TransferHeader{RefNum: [4]byte{1, 2, 3, 4}, DataSize: 5}
 
 	tests := []struct {
 		name    string
@@ -35,6 +36,7 @@ func TestUnmarshalBinary_Truncated(t *testing.T) {
 		{"FileHeader", header, func() encoding.BinaryUnmarshaler { return &FileHeader{} }},
 		{"FileResumeData", resume, func() encoding.BinaryUnmarshaler { return &FileResumeData{} }},
 		{"FlatFileForkHeader", forkHeader, func() encoding.BinaryUnmarshaler { return &FlatFileForkHeader{} }},
+		{"TransferHeader", transfer, func() encoding.BinaryUnmarshaler { return &TransferHeader{} }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

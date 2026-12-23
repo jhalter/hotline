@@ -7,23 +7,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// FuzzFieldScanner verifies the field-framing split func never panics or advances past its input.
-func FuzzFieldScanner(f *testing.F) {
-	f.Add([]byte{0x00, 0x65, 0x00, 0x03, 0x68, 0x61, 0x69}) // FieldData "hai"
-	f.Add([]byte{0x00, 0x65, 0xff, 0xff})                   // declared size larger than input
-	f.Add([]byte{0x00})                                     // shorter than the size field
+// FuzzUnmarshalFields feeds raw untrusted bytes to the field list decoder. If decoding succeeds,
+// re-encoding must reproduce exactly the bytes that were consumed.
+func FuzzUnmarshalFields(f *testing.F) {
+	f.Add([]byte{0, 1, 0x00, 0x65, 0x00, 0x03, 0x68, 0x61, 0x69})       // FieldData "hai"
+	f.Add([]byte{0, 2, 0x00, 0x65, 0x00, 0x00, 0x00, 0x66, 0x00, 0x00}) // two empty fields
+	f.Add([]byte{0, 1, 0x00, 0x65, 0xff, 0xff})                         // declared size larger than input
+	f.Add([]byte{0xff, 0xff})                                           // more fields declared than present
+	f.Add([]byte{0, 0})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		advance, token, err := FieldScanner(data, false)
+		fields, err := UnmarshalFields(data)
 		if err != nil {
+			assert.Nil(t, fields)
 			return
 		}
-		if advance == 0 {
-			assert.Nil(t, token, "no advance must produce no token")
-			return
-		}
-		require.LessOrEqual(t, advance, len(data), "scanner advanced past its input")
-		require.Len(t, token, advance, "token length must match advance")
+		encoded, err := MarshalFields(fields)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(encoded), len(data))
+		assert.Equal(t, data[:len(encoded)], encoded, "re-encoding decoded fields must reproduce the consumed bytes")
 	})
 }
 

@@ -1,6 +1,6 @@
 // Package hotline implements the Hotline wire protocol: transactions and fields, the session
-// handshake, file transfer framing (flattened file objects, file headers and resume data),
-// threaded news structures, tracker listings and registration, and a Hotline client.
+// handshake, file transfer framing (transfer headers, flattened file objects, file headers and
+// resume data), threaded news structures, tracker listings and registration, and a Hotline client.
 //
 // It depends only on the standard library, and contains no server policy: account storage,
 // permissions, file storage, the checks a server applies to client-supplied file paths, and the

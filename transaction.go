@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 )
 
 // TranType identifies the operation a transaction requests.
@@ -171,24 +170,17 @@ func (t *Transaction) UnmarshalBinary(p []byte) error {
 		return errors.New("transaction size field does not fit the data")
 	}
 
-	paramCount := binary.BigEndian.Uint16(p[20:22])
+	fields, err := UnmarshalFields(p[tranHeaderLen:tranLen])
+	if err != nil {
+		return err
+	}
 
 	// p[0] is a reserved flags byte, and p[16:20] repeats the total size.
 	t.IsReply = p[1] == 1
 	t.Type = TranType(binary.BigEndian.Uint16(p[2:4]))
 	t.ID = binary.BigEndian.Uint32(p[4:8])
 	t.ErrorCode = binary.BigEndian.Uint32(p[8:12])
-
-	t.Fields = nil
-	body := p[22:tranLen]
-	for i := range int(paramCount) {
-		var field Field
-		if err := field.UnmarshalBinary(body); err != nil {
-			return fmt.Errorf("field %d: %w", i, err)
-		}
-		body = body[minFieldLen+len(field.Data):]
-		t.Fields = append(t.Fields, field)
-	}
+	t.Fields = fields
 
 	return nil
 }
@@ -295,10 +287,6 @@ func ReadTransaction(r io.Reader) (*Transaction, error) {
 // returns an error for a transaction this package would refuse to read: one with more than 65,535
 // fields, a field over 65,535 bytes, or a body over MaxTransactionSize.
 func (t Transaction) MarshalBinary() ([]byte, error) {
-	if len(t.Fields) > math.MaxUint16 {
-		return nil, fmt.Errorf("transaction has %d fields, more than the %d it can declare", len(t.Fields), math.MaxUint16)
-	}
-
 	// The size stays within MaxTransactionSize as it is summed, so it cannot overflow an int.
 	size := 2 // the field count
 	for i, field := range t.Fields {
@@ -319,16 +307,7 @@ func (t Transaction) MarshalBinary() ([]byte, error) {
 	buf = binary.BigEndian.AppendUint32(buf, t.ErrorCode)
 	buf = binary.BigEndian.AppendUint32(buf, uint32(size)) // total size
 	buf = binary.BigEndian.AppendUint32(buf, uint32(size)) // size of this part: transactions are never split
-	buf = binary.BigEndian.AppendUint16(buf, uint16(len(t.Fields)))
-	for i, field := range t.Fields {
-		b, err := field.MarshalBinary()
-		if err != nil {
-			return nil, fmt.Errorf("field %d: %w", i, err)
-		}
-		buf = append(buf, b...)
-	}
-
-	return buf, nil
+	return appendFields(buf, t.Fields)
 }
 
 // Field returns the first field of type id. If the transaction has none, it returns an empty

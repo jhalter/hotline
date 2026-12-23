@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 )
 
@@ -87,27 +86,48 @@ func NewField(fieldType FieldType, data []byte) Field {
 	return Field{Type: fieldType, Data: append([]byte{}, data...)}
 }
 
-// FieldScanner is a bufio.SplitFunc that splits a run of encoded fields, such as the nested
-// fields in the data of TranUpdateUser, into whole fields for Field.UnmarshalBinary. A field cut
-// short by the end of the input is an error wrapping io.ErrUnexpectedEOF.
-func FieldScanner(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	if len(data) < minFieldLen {
-		if atEOF && len(data) != 0 {
-			return 0, nil, fmt.Errorf("field of %d bytes is shorter than its header: %w", len(data), io.ErrUnexpectedEOF)
-		}
-		return 0, nil, nil
-	}
+// MarshalFields encodes a list of fields: a 2-byte count, then each field. A transaction's body has
+// this form, and so does the data of a field that holds fields of its own, such as an account in
+// TranUpdateUser and in the reply to TranListUsers. It returns an error if there are more than
+// 65535 fields, or a field's data is longer than 65535 bytes.
+func MarshalFields(fields []Field) ([]byte, error) {
+	return appendFields(nil, fields)
+}
 
-	// neededSize represents the length of bytes that are part of the field token.
-	neededSize := minFieldLen + int(binary.BigEndian.Uint16(data[2:4]))
-	if neededSize > len(data) {
-		if atEOF {
-			return 0, nil, fmt.Errorf("field needs %d bytes, only %d remain: %w", neededSize, len(data), io.ErrUnexpectedEOF)
-		}
-		return 0, nil, nil
+// appendFields appends the encoded list of fields to b.
+func appendFields(b []byte, fields []Field) ([]byte, error) {
+	if len(fields) > math.MaxUint16 {
+		return nil, fmt.Errorf("list of %d fields exceeds the %d field limit", len(fields), math.MaxUint16)
 	}
+	b = binary.BigEndian.AppendUint16(b, uint16(len(fields)))
+	for i, field := range fields {
+		encoded, err := field.MarshalBinary()
+		if err != nil {
+			return nil, fmt.Errorf("field %d: %w", i, err)
+		}
+		b = append(b, encoded...)
+	}
+	return b, nil
+}
 
-	return neededSize, data[0:neededSize], nil
+// UnmarshalFields decodes a list of fields as MarshalFields encodes it. It returns an error, and no
+// fields, if b ends before the last field its count declares. Bytes after that field are ignored.
+func UnmarshalFields(b []byte) ([]Field, error) {
+	if len(b) < 2 {
+		return nil, errors.New("field list shorter than its 2 byte count")
+	}
+	count := int(binary.BigEndian.Uint16(b[0:2]))
+	rest := b[2:]
+	var fields []Field // grown as fields are read, since the count is untrusted
+	for i := range count {
+		var field Field
+		if err := field.UnmarshalBinary(rest); err != nil {
+			return nil, fmt.Errorf("field %d: %w", i, err)
+		}
+		rest = rest[minFieldLen+len(field.Data):]
+		fields = append(fields, field)
+	}
+	return fields, nil
 }
 
 // DecodeInt decodes the field bytes to a native-width int.
