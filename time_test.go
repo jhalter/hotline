@@ -19,13 +19,15 @@ func TestNewFileTime_RoundTrip(t *testing.T) {
 	}
 }
 
+// The original clients add the seconds to January 1 of the year field, so the year must be the
+// one the seconds count from. With the file's own year, the sum overflows and shows as 2012.
 func TestNewFileTime_YearField(t *testing.T) {
 	tm := time.Date(2025, time.July, 10, 12, 0, 0, 0, time.Local)
 
 	b := NewFileTime(tm)
 
-	if year := binary.BigEndian.Uint16(b[0:2]); year != 2025 {
-		t.Errorf("year field = %d, want 2025", year)
+	if year := binary.BigEndian.Uint16(b[0:2]); year != 1904 {
+		t.Errorf("year field = %d, want 1904", year)
 	}
 }
 

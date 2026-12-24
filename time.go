@@ -9,9 +9,12 @@ import (
 // bytes), milliseconds (2 bytes, unused) and seconds since the classic Mac OS epoch (4 bytes).
 //
 // The seconds count from midnight, January 1, 1904, in local time, as on a classic Mac, so they
-// overflow on 2040-02-06; the original protocol shares this limitation. Some clients (e.g. Pitbull
-// Pro) ignore the year and read the seconds as a Mac timestamp, which is why file dates use this
-// format rather than NewsTime's (see issue #166).
+// overflow on 2040-02-06; the original protocol shares this limitation.
+//
+// The year is the one the seconds count from, always 1904, as Hotline Server 1.2.3 and 1.9.1 send
+// it. The original clients add the seconds to January 1 of that year, so any other year gives a
+// wrong date. Some clients (e.g. Pitbull Pro) ignore the year and read the seconds as a Mac
+// timestamp, which is why file dates use this format rather than NewsTime's (see issue #166).
 type FileTime [8]byte
 
 // A NewsTime is a date in the format of a threaded news article: a year (2 bytes), milliseconds
@@ -24,7 +27,7 @@ var macEpoch = time.Date(1904, time.January, 1, 0, 0, 0, 0, time.Local)
 
 // NewFileTime encodes t as a FileTime.
 func NewFileTime(t time.Time) (ft FileTime) {
-	binary.BigEndian.PutUint16(ft[0:2], uint16(t.Year()))
+	binary.BigEndian.PutUint16(ft[0:2], uint16(macEpoch.Year()))
 	binary.BigEndian.PutUint32(ft[4:8], uint32(t.Sub(macEpoch).Seconds()))
 	return ft
 }
