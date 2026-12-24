@@ -87,6 +87,7 @@ func TestNewClient_logsIn(t *testing.T) {
 	assert.Equal(t, "secret", login.Field(hotline.FieldUserPassword).DecodeObfuscatedString())
 	assert.Equal(t, []byte("Ann"), login.Field(hotline.FieldUserName).Data)
 	assert.Equal(t, []byte{1, 2}, login.Field(hotline.FieldUserIconID).Data)
+	assert.Equal(t, []byte{0, 190}, login.Field(hotline.FieldVersion).Data, "as Hotline 1.9 sends it")
 
 	reply := c.LoginReply()
 	require.NotNil(t, reply)

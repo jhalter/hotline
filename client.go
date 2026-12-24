@@ -91,6 +91,10 @@ const MaxPending = 4096
 // maxEarlyTransactions is how many transactions a server may send before it replies to the login.
 const maxEarlyTransactions = 16
 
+// loginVersion is the client version sent with the login: 190, as the Hotline 1.9 client for the
+// Mac sends. A login without a version looks like that of a 1.2.3 client.
+const loginVersion = 190
+
 // Dial connects to the server at address, a host and port, and logs in as NewClient does. If
 // it fails, it closes the connection it opened.
 func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
@@ -110,6 +114,10 @@ func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 // NewClient performs the session handshake on conn, logs in with cfg and waits for the server's
 // reply to the login, which LoginReply returns. Use it for a connection that needs more than
 // Dial gives, such as TLS or a wrapper of your own.
+//
+// The login gives the client's version as 190, that of Hotline 1.9. A server that puts a version
+// of its own in its reply then sends TranShowAgreement, and may not let the user in until the
+// client answers with TranAgreed.
 //
 // If the server refuses the login, NewClient returns its reply's error, a *ReplyError. ctx bounds
 // the handshake and login: its deadline applies to conn while they run, and if ctx ends first,
@@ -157,12 +165,15 @@ func (c *Client) login(cfg Config) error {
 		return err
 	}
 
+	// Clients from 1.5 on give the name and icon in TranAgreed instead, but 1.2.3 servers take them
+	// from the login.
 	req := NewTransaction(
 		TranLogin,
 		NewField(FieldUserName, []byte(cfg.Username)),
 		NewField(FieldUserIconID, binary.BigEndian.AppendUint16(nil, cfg.IconID)),
 		NewField(FieldUserLogin, Obfuscate([]byte(cfg.Login))),
 		NewField(FieldUserPassword, Obfuscate([]byte(cfg.Password))),
+		NewField(FieldVersion, binary.BigEndian.AppendUint16(nil, loginVersion)),
 	)
 	req.ID, _ = c.nextID() // the first ID: NewClient has not returned, so nothing else uses c
 	b, err := req.MarshalBinary()
