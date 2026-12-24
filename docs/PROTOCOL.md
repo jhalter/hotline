@@ -780,14 +780,14 @@ Upload a file to the specified path on the server.
 |-----|-----------------------|----------------------------------------------------------------|
 | 201 | File name             |                                                                |
 | 202 | File path             |                                                                |
-| 204 | File transfer options | Optional - Used only to resume download, currently has value 2 |
-| 108 | File transfer size    | Optional - Used if download is not resumed                     |
+| 204 | File transfer options | Optional - Used only to resume upload, currently has value 1   |
+| 108 | File transfer size    | Optional - Used if upload is not resumed                       |
 
 **Fields used in the reply:**
 
 | ID  | Field Name       | Note                                    |
 |-----|------------------|-----------------------------------------|
-| 203 | File resume data | Optional - Used only to resume download |
+| 203 | File resume data | Optional - Used only to resume upload   |
 | 107 | Reference number |                                         |
 
 After receiving reply from the server, the client opens TCP (or HTTP) connection to base port + 1 (HTTP uses base port + 3). On successful establishment, client sends the following record using the new connection:

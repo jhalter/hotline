@@ -95,6 +95,18 @@ func TestNewClient_logsIn(t *testing.T) {
 	assert.Equal(t, []byte{0, 190}, reply.Field(hotline.FieldVersion).Data)
 }
 
+// A login without a name leaves out the name and icon fields: the original servers take either as
+// the login of a client from before 1.5, and then refuse TranAgreed.
+func TestNewClient_logsInWithoutAName(t *testing.T) {
+	_, _, login := pipeClient(t, hotline.Config{Login: "admin", Password: "secret", IconID: 0x0102})
+
+	var types []hotline.FieldType
+	for _, f := range login.Fields {
+		types = append(types, f.Type)
+	}
+	assert.Equal(t, []hotline.FieldType{hotline.FieldUserLogin, hotline.FieldUserPassword, hotline.FieldVersion}, types)
+}
+
 func TestNewClient_refusedLogin(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	defer func() { _ = serverConn.Close() }()
