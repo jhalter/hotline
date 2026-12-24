@@ -21,8 +21,8 @@ const (
 	UserFlagRefusePChat                       // User refuses private chat
 )
 
-// Has reports whether every bit of flag is set in f.
-func (f UserFlags) Has(flag UserFlags) bool {
+// IsSet reports whether every bit of flag is set in f.
+func (f UserFlags) IsSet(flag UserFlags) bool {
 	return f&flag == flag
 }
 
@@ -51,8 +51,8 @@ const (
 	UserOptAutoResponse                         // "Automatic response" is set
 )
 
-// Has reports whether every bit of opt is set in o.
-func (o UserOptions) Has(opt UserOptions) bool {
+// IsSet reports whether every bit of opt is set in o.
+func (o UserOptions) IsSet(opt UserOptions) bool {
 	return o&opt == opt
 }
 

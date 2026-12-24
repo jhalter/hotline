@@ -18,12 +18,12 @@ const (
 // NewsFlavor is the MIME type of every news article.
 const NewsFlavor = "text/plain"
 
-// NewsCategoryListData15 is an entry in the reply to TranGetNewsCatNameList: a news bundle or
-// category inside the requested news path.
+// NewsItem is an entry in the reply to TranGetNewsCatNameList: a news bundle or category inside
+// the requested news path.
 //
 // A category's entry also carries a GUID and two serial numbers, which are undocumented and
 // unused: they are encoded as zeros and skipped when decoding.
-type NewsCategoryListData15 struct {
+type NewsItem struct {
 	Type  NewsItemType
 	Count uint16 // Number of items (articles, or bundles and categories) the entry holds
 	Name  string // At most 255 bytes
@@ -35,23 +35,23 @@ const newsCategorySerialsLen = 16 + 4 + 4
 
 // MarshalBinary encodes the category list entry. It returns an error if the name is longer than
 // 255 bytes.
-func (newscat NewsCategoryListData15) MarshalBinary() ([]byte, error) {
-	b := binary.BigEndian.AppendUint16(nil, uint16(newscat.Type))
-	b = binary.BigEndian.AppendUint16(b, newscat.Count)
-	if newscat.Type == NewsCategory {
+func (item NewsItem) MarshalBinary() ([]byte, error) {
+	b := binary.BigEndian.AppendUint16(nil, uint16(item.Type))
+	b = binary.BigEndian.AppendUint16(b, item.Count)
+	if item.Type == NewsCategory {
 		b = append(b, make([]byte, newsCategorySerialsLen)...)
 	}
-	return appendPString(b, "news category name", []byte(newscat.Name))
+	return appendPString(b, "news category name", []byte(item.Name))
 }
 
 // UnmarshalBinary decodes a news category list entry.
-func (newscat *NewsCategoryListData15) UnmarshalBinary(p []byte) error {
+func (item *NewsItem) UnmarshalBinary(p []byte) error {
 	// Minimum size: Type(2) + Count(2) + NameLen(1) = 5 bytes
 	if len(p) < 5 {
 		return fmt.Errorf("news category entry too short: %d bytes", len(p))
 	}
 
-	var c NewsCategoryListData15
+	var c NewsItem
 	c.Type = NewsItemType(binary.BigEndian.Uint16(p[0:2]))
 	c.Count = binary.BigEndian.Uint16(p[2:4])
 	offset := 4
@@ -71,12 +71,12 @@ func (newscat *NewsCategoryListData15) UnmarshalBinary(p []byte) error {
 	}
 	c.Name = string(p[offset : offset+nameLen])
 
-	*newscat = c
+	*item = c
 	return nil
 }
 
-// NewsArtData holds the fields of a news article as a TranGetNewsArtData reply carries them.
-type NewsArtData struct {
+// NewsArticle holds the fields of a news article as a TranGetNewsArtData reply carries them.
+type NewsArticle struct {
 	Title         string
 	Poster        string
 	Date          NewsTime
@@ -88,28 +88,28 @@ type NewsArtData struct {
 	Data          string
 }
 
-// NewsArtListData is the list of articles in a news category, sent in reply to
+// NewsArticleList is the list of articles in a news category, sent in reply to
 // TranGetNewsArtNameList.
-type NewsArtListData struct {
+type NewsArticleList struct {
 	ID          uint32
 	Name        string // At most 255 bytes
 	Description string // At most 255 bytes
-	Articles    []NewsArtList
+	Articles    []NewsArticleInfo
 }
 
 // MarshalBinary encodes the article list. It returns an error if a name, description, title or
 // poster is longer than 255 bytes.
-func (nald NewsArtListData) MarshalBinary() ([]byte, error) {
-	b := binary.BigEndian.AppendUint32(nil, nald.ID)
-	b = binary.BigEndian.AppendUint32(b, uint32(len(nald.Articles)))
+func (list NewsArticleList) MarshalBinary() ([]byte, error) {
+	b := binary.BigEndian.AppendUint32(nil, list.ID)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(list.Articles)))
 	var err error
-	if b, err = appendPString(b, "news article list name", []byte(nald.Name)); err != nil {
+	if b, err = appendPString(b, "news article list name", []byte(list.Name)); err != nil {
 		return nil, err
 	}
-	if b, err = appendPString(b, "news article list description", []byte(nald.Description)); err != nil {
+	if b, err = appendPString(b, "news article list description", []byte(list.Description)); err != nil {
 		return nil, err
 	}
-	for i, art := range nald.Articles {
+	for i, art := range list.Articles {
 		entry, err := art.MarshalBinary()
 		if err != nil {
 			return nil, fmt.Errorf("news article %d: %w", i+1, err)
@@ -120,13 +120,13 @@ func (nald NewsArtListData) MarshalBinary() ([]byte, error) {
 }
 
 // UnmarshalBinary decodes a news article list.
-func (nald *NewsArtListData) UnmarshalBinary(p []byte) error {
+func (list *NewsArticleList) UnmarshalBinary(p []byte) error {
 	// Minimum size: ID(4) + Count(4) + NameLen(1) + DescLen(1) = 10 bytes
 	if len(p) < 10 {
 		return fmt.Errorf("news article list too short: %d bytes", len(p))
 	}
 
-	var l NewsArtListData
+	var l NewsArticleList
 	l.ID = binary.BigEndian.Uint32(p[0:4])
 	count := binary.BigEndian.Uint32(p[4:8])
 	rest := p[8:]
@@ -139,12 +139,12 @@ func (nald *NewsArtListData) UnmarshalBinary(p []byte) error {
 		return fmt.Errorf("news article list description: %w", err)
 	}
 
-	// Each entry is at least newsArtListMinLen bytes, which bounds the count before allocating.
-	if uint64(count) > uint64(len(rest)/newsArtListMinLen) {
+	// Each entry is at least newsArticleInfoMinLen bytes, which bounds the count before allocating.
+	if uint64(count) > uint64(len(rest)/newsArticleInfoMinLen) {
 		return fmt.Errorf("news article list of %d bytes cannot hold %d articles", len(rest), count)
 	}
 	for i := range int(count) {
-		var art NewsArtList
+		var art NewsArticleInfo
 		n, err := art.decode(rest)
 		if err != nil {
 			return fmt.Errorf("news article %d: %w", i+1, err)
@@ -153,12 +153,12 @@ func (nald *NewsArtListData) UnmarshalBinary(p []byte) error {
 		rest = rest[n:]
 	}
 
-	*nald = l
+	*list = l
 	return nil
 }
 
-// NewsArtList is one article's entry in a NewsArtListData.
-type NewsArtList struct {
+// NewsArticleInfo is one article's entry in a NewsArticleList.
+type NewsArticleInfo struct {
 	ID          uint32
 	TimeStamp   NewsTime
 	ParentID    uint32 // ID of the article this replies to, or 0
@@ -168,42 +168,42 @@ type NewsArtList struct {
 	ArticleSize uint16 // Length of the article's text
 }
 
-// newsArtListMinLen is the length of an entry with an empty title and poster and no flavors.
-const newsArtListMinLen = 4 + 8 + 4 + 4 + 2 + 1 + 1
+// newsArticleInfoMinLen is the length of an entry with an empty title and poster and no flavors.
+const newsArticleInfoMinLen = 4 + 8 + 4 + 4 + 2 + 1 + 1
 
 // MarshalBinary encodes the entry, which has a single flavor, NewsFlavor. It returns an error if
 // the title or poster is longer than 255 bytes.
-func (nal NewsArtList) MarshalBinary() ([]byte, error) {
-	b := binary.BigEndian.AppendUint32(nil, nal.ID)
-	b = append(b, nal.TimeStamp[:]...)
-	b = binary.BigEndian.AppendUint32(b, nal.ParentID)
-	b = binary.BigEndian.AppendUint32(b, nal.Flags)
+func (info NewsArticleInfo) MarshalBinary() ([]byte, error) {
+	b := binary.BigEndian.AppendUint32(nil, info.ID)
+	b = append(b, info.TimeStamp[:]...)
+	b = binary.BigEndian.AppendUint32(b, info.ParentID)
+	b = binary.BigEndian.AppendUint32(b, info.Flags)
 	b = binary.BigEndian.AppendUint16(b, 1) // flavor count
 	var err error
-	if b, err = appendPString(b, "news article title", []byte(nal.Title)); err != nil {
+	if b, err = appendPString(b, "news article title", []byte(info.Title)); err != nil {
 		return nil, err
 	}
-	if b, err = appendPString(b, "news article poster", []byte(nal.Poster)); err != nil {
+	if b, err = appendPString(b, "news article poster", []byte(info.Poster)); err != nil {
 		return nil, err
 	}
 	b = append(b, byte(len(NewsFlavor)))
 	b = append(b, NewsFlavor...)
-	return binary.BigEndian.AppendUint16(b, nal.ArticleSize), nil
+	return binary.BigEndian.AppendUint16(b, info.ArticleSize), nil
 }
 
 // UnmarshalBinary decodes an entry. Its ArticleSize is the size of its first flavor.
-func (nal *NewsArtList) UnmarshalBinary(p []byte) error {
-	_, err := nal.decode(p)
+func (info *NewsArticleInfo) UnmarshalBinary(p []byte) error {
+	_, err := info.decode(p)
 	return err
 }
 
 // decode decodes the entry at the start of p, returning its length.
-func (nal *NewsArtList) decode(p []byte) (int, error) {
-	if len(p) < newsArtListMinLen {
+func (info *NewsArticleInfo) decode(p []byte) (int, error) {
+	if len(p) < newsArticleInfoMinLen {
 		return 0, fmt.Errorf("news article entry too short: %d bytes", len(p))
 	}
 
-	var a NewsArtList
+	var a NewsArticleInfo
 	a.ID = binary.BigEndian.Uint32(p[0:4])
 	a.TimeStamp = NewsTime(p[4:12])
 	a.ParentID = binary.BigEndian.Uint32(p[12:16])
@@ -231,7 +231,7 @@ func (nal *NewsArtList) decode(p []byte) (int, error) {
 		rest = rest[2:]
 	}
 
-	*nal = a
+	*info = a
 	return len(p) - len(rest), nil
 }
 

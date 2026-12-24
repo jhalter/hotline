@@ -12,12 +12,12 @@ func TestEncodersRefuseCodesThatAreNotFourBytes(t *testing.T) {
 	for name, m := range map[string]encoding.BinaryMarshaler{
 		"file list type":    FileNameWithInfo{Type: "TXT", Creator: "ttxt"},
 		"file list creator": FileNameWithInfo{Type: "TEXT", Creator: "ttxt!"},
-		"platform":          FlatFileInformationFork{Platform: "MAC", TypeSignature: "TEXT", CreatorSignature: "ttxt"},
-		"info fork type":    NewFlatFileInformationFork("a", FileTime{}, FileType{TypeCode: "TEXTS", CreatorCode: "ttxt"}),
-		"info fork creator": NewFlatFileInformationFork("a", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "tt"}),
-		"fork header":       FlatFileForkHeader{ForkType: "DAT"},
-		"data fork header":  FlattenedFileObject{FlatFileDataForkHeader: FlatFileForkHeader{ForkType: "DATAS"}},
-		"resume fork":       FileResumeData{Forks: []ForkInfo{{Fork: "DAT", Offset: 1}}},
+		"platform":          InfoFork{Platform: "MAC", TypeSignature: "TEXT", CreatorSignature: "ttxt"},
+		"info fork type":    NewInfoFork("a", FileTime{}, FileType{TypeCode: "TEXTS", CreatorCode: "ttxt"}),
+		"info fork creator": NewInfoFork("a", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "tt"}),
+		"fork header":       ForkHeader{ForkType: "DAT"},
+		"data fork header":  FlattenedFileObject{DataHeader: ForkHeader{ForkType: "DATAS"}},
+		"resume fork":       FileResumeData{Forks: []ForkOffset{{Fork: "DAT", Offset: 1}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := m.MarshalBinary()
@@ -38,11 +38,11 @@ func TestAnEmptyCodeIsFourZeroBytes(t *testing.T) {
 }
 
 func TestCodesRoundTrip(t *testing.T) {
-	want := NewFlatFileInformationFork("a", NewFileTime(sampleDate), FileType{TypeCode: "SIT!", CreatorCode: "SIT\xa5"})
+	want := NewInfoFork("a", NewFileTime(sampleDate), FileType{TypeCode: "SIT!", CreatorCode: "SIT\xa5"})
 	b, err := want.MarshalBinary()
 	require.NoError(t, err)
 
-	var got FlatFileInformationFork
+	var got InfoFork
 	require.NoError(t, got.UnmarshalBinary(b))
 	assert.Equal(t, PlatformAMAC, got.Platform)
 	assert.Equal(t, FourCC("SIT!"), got.TypeSignature)

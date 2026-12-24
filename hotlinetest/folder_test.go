@@ -72,12 +72,9 @@ func TestServeFolderDownload(t *testing.T) {
 
 	got := map[string]string{}
 	for range count {
-		header, err := readFileHeader(conn)
+		header, err := readItemHeader(conn)
 		require.NoError(t, err)
-		var name string
-		for _, item := range header.Path.Items {
-			name = filepath.ToSlash(filepath.Join(name, string(item.Name)))
-		}
+		name := strings.Join(header.Path, "/")
 
 		if header.IsFolder {
 			got[name+"/"] = ""
@@ -86,7 +83,7 @@ func TestServeFolderDownload(t *testing.T) {
 			continue
 		}
 		if name == "sub/resume.txt" {
-			resume, err := hotline.FileResumeData{Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: 4}}}.MarshalBinary()
+			resume, err := hotline.FileResumeData{Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: 4}}}.MarshalBinary()
 			require.NoError(t, err)
 			msg := append(action(hotline.FolderActionResumeFile), binary.BigEndian.AppendUint16(nil, uint16(len(resume)))...)
 			_, err = conn.Write(append(msg, resume...))
@@ -102,7 +99,7 @@ func TestServeFolderDownload(t *testing.T) {
 		var ffo hotline.FlattenedFileObject
 		_, err = ffo.ReadFrom(conn)
 		require.NoError(t, err)
-		data := make([]byte, ffo.FlatFileDataForkHeader.DataSize)
+		data := make([]byte, ffo.DataHeader.DataSize)
 		_, err = io.ReadFull(conn, data)
 		require.NoError(t, err)
 		got[name] = string(data)
@@ -123,7 +120,7 @@ func TestServeFolderDownload(t *testing.T) {
 // sendItem writes a folder upload item header.
 func sendItem(t *testing.T, w io.Writer, relPath string, isDir bool) {
 	t.Helper()
-	header := hotline.FileHeader{Path: hotline.NewFilePath(strings.Split(relPath, "/")...), IsFolder: isDir}
+	header := hotline.FolderItemHeader{Path: strings.Split(relPath, "/"), IsFolder: isDir}
 	require.NoError(t, writeBinary(w, header))
 }
 
@@ -178,7 +175,7 @@ func TestReceiveFolderUpload(t *testing.T) {
 	var resume hotline.FileResumeData
 	require.NoError(t, readSized(conn, resume.UnmarshalBinary))
 	require.Len(t, resume.Forks, 1)
-	assert.Equal(t, hotline.ForkInfo{Fork: hotline.ForkTypeDATA, Offset: uint32(len("first "))}, resume.Forks[0])
+	assert.Equal(t, hotline.ForkOffset{Fork: hotline.ForkTypeDATA, Offset: uint32(len("first "))}, resume.Forks[0])
 	sendFileData(t, conn, "part.txt", []byte("second"))
 	require.Equal(t, hotline.FolderActionNextFile, readAction(t, conn))
 
@@ -224,5 +221,5 @@ func TestFileObjectRefusesAForkOver4GiB(t *testing.T) {
 	require.Error(t, err)
 	ffo, err := FileObject("big", info, 1<<32-1)
 	require.NoError(t, err)
-	assert.Equal(t, uint32(1<<32-1), ffo.FlatFileDataForkHeader.DataSize)
+	assert.Equal(t, uint32(1<<32-1), ffo.DataHeader.DataSize)
 }

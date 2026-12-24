@@ -15,7 +15,7 @@ import "github.com/jhalter/hotline"
 
 | Package | Contents |
 |---|---|
-| `hotline` | Transactions and fields, the session handshake, file transfer framing (transfer headers, flattened file objects, file headers, resume data), threaded news structures, tracker listings and registration, and a client. |
+| `hotline` | Transactions and fields, the session handshake, file transfer framing (transfer headers, flattened file objects, folder item headers, resume data), threaded news structures, tracker listings and registration, and a client. |
 | `hotlinetest` | Reference implementations of the server side of folder transfers, for testing clients without a full server, in the spirit of `net/http/httptest`. |
 
 The `hotline` package depends only on the standard library. It contains no server policy:

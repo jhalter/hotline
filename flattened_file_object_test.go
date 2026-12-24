@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFlatFileInformationFork_UnmarshalBinary(t *testing.T) {
+func TestInfoFork_UnmarshalBinary(t *testing.T) {
 	type args struct {
 		b []byte
 	}
@@ -64,13 +64,13 @@ func TestFlatFileInformationFork_UnmarshalBinary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ffif := &FlatFileInformationFork{}
-			tt.wantErr(t, ffif.UnmarshalBinary(tt.args.b), fmt.Sprintf("Write(%v)", tt.args.b))
+			f := &InfoFork{}
+			tt.wantErr(t, f.UnmarshalBinary(tt.args.b), fmt.Sprintf("Write(%v)", tt.args.b))
 		})
 	}
 }
 
-func TestFlatFileInformationFork_FriendlyType(t *testing.T) {
+func TestInfoFork_FriendlyType(t *testing.T) {
 	tests := []struct {
 		name          string
 		typeSignature FourCC
@@ -99,15 +99,15 @@ func TestFlatFileInformationFork_FriendlyType(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ffif := &FlatFileInformationFork{
+			f := &InfoFork{
 				TypeSignature: tt.typeSignature,
 			}
-			assert.Equal(t, tt.want, ffif.FriendlyType())
+			assert.Equal(t, tt.want, f.FriendlyType())
 		})
 	}
 }
 
-func TestFlatFileInformationFork_FriendlyCreator(t *testing.T) {
+func TestInfoFork_FriendlyCreator(t *testing.T) {
 	tests := []struct {
 		name             string
 		creatorSignature FourCC
@@ -126,15 +126,15 @@ func TestFlatFileInformationFork_FriendlyCreator(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ffif := &FlatFileInformationFork{
+			f := &InfoFork{
 				CreatorSignature: tt.creatorSignature,
 			}
-			assert.Equal(t, tt.want, ffif.FriendlyCreator())
+			assert.Equal(t, tt.want, f.FriendlyCreator())
 		})
 	}
 }
 
-func TestFlatFileInformationFork_SetComment(t *testing.T) {
+func TestInfoFork_SetComment(t *testing.T) {
 	tests := []struct {
 		name            string
 		comment         []byte
@@ -156,18 +156,18 @@ func TestFlatFileInformationFork_SetComment(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ffif := &FlatFileInformationFork{}
-			err := ffif.SetComment(tt.comment)
+			f := &InfoFork{}
+			err := f.SetComment(tt.comment)
 			assert.NoError(t, err)
-			assert.Equal(t, tt.wantComment, ffif.Comment)
-			encoded, err := ffif.MarshalBinary()
+			assert.Equal(t, tt.wantComment, f.Comment)
+			encoded, err := f.MarshalBinary()
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantCommentSize[:], encoded[72:74], "the encoded comment size follows the empty name")
 		})
 	}
 }
 
-func TestFlatFileInformationFork_SetCommentLengthLimits(t *testing.T) {
+func TestInfoFork_SetCommentLengthLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		comment []byte
@@ -179,24 +179,24 @@ func TestFlatFileInformationFork_SetCommentLengthLimits(t *testing.T) {
 		{name: "multibyte length is measured in bytes", comment: bytes.Repeat([]byte("é"), 32768), wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ffif := NewFlatFileInformationFork("file.txt", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
-			require.NoError(t, ffif.SetComment([]byte("original comment")))
-			original := ffif
+			f := NewInfoFork("file.txt", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
+			require.NoError(t, f.SetComment([]byte("original comment")))
+			original := f
 
-			err := ffif.SetComment(tc.comment)
+			err := f.SetComment(tc.comment)
 
 			if tc.wantErr {
 				require.Error(t, err)
-				assert.Equal(t, original, ffif, "reject oversized comments before changing the information fork")
+				assert.Equal(t, original, f, "reject oversized comments before changing the information fork")
 				return
 			}
 			require.NoError(t, err)
-			encoded, err := ffif.MarshalBinary()
+			encoded, err := f.MarshalBinary()
 			require.NoError(t, err)
-			nameEnd := 72 + len(ffif.Name)
+			nameEnd := 72 + len(f.Name)
 			assert.Equal(t, len(tc.comment), int(binary.BigEndian.Uint16(encoded[nameEnd:nameEnd+2])))
 			require.NoError(t, err)
-			var decoded FlatFileInformationFork
+			var decoded InfoFork
 			require.NoError(t, decoded.UnmarshalBinary(encoded))
 			assert.Equal(t, tc.comment, decoded.Comment, "the full comment must survive serialization")
 		})
@@ -206,10 +206,10 @@ func TestFlatFileInformationFork_SetCommentLengthLimits(t *testing.T) {
 func TestFlattenedFileObject_TransferSize(t *testing.T) {
 	ffo := func(forks uint16, data, rsrc uint32) *FlattenedFileObject {
 		return &FlattenedFileObject{
-			ForkCount:               forks,
-			FlatFileInformationFork: FlatFileInformationFork{Name: []byte("abc"), Comment: []byte("hi")},
-			FlatFileDataForkHeader:  FlatFileForkHeader{ForkType: ForkTypeDATA, DataSize: data},
-			FlatFileResForkHeader:   FlatFileForkHeader{ForkType: ForkTypeMACR, DataSize: rsrc},
+			ForkCount:      forks,
+			Info:           InfoFork{Name: []byte("abc"), Comment: []byte("hi")},
+			DataHeader:     ForkHeader{ForkType: ForkTypeDATA, DataSize: data},
+			ResourceHeader: ForkHeader{ForkType: ForkTypeMACR, DataSize: rsrc},
 		}
 	}
 	// The file header (24), the information fork header (16), the information fork (72 + the
@@ -236,9 +236,9 @@ func TestFlattenedFileObject_TransferSize(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 			b, err := tt.ffo.MarshalBinary()
 			require.NoError(t, err)
-			sent := len(b) + int(tt.ffo.FlatFileDataForkHeader.DataSize)
+			sent := len(b) + int(tt.ffo.DataHeader.DataSize)
 			if tt.ffo.ForkCount == 3 {
-				sent += 16 + int(tt.ffo.FlatFileResForkHeader.DataSize)
+				sent += 16 + int(tt.ffo.ResourceHeader.DataSize)
 			}
 			assert.Equal(t, uint32(sent), got, "the size counts what the headers say follows")
 		})
@@ -256,14 +256,14 @@ func TestFlattenedFileObject_TransferSize(t *testing.T) {
 // position and checks none of their labels.
 func TestFlattenedFileObject_ReadFromAcceptsLooseLabels(t *testing.T) {
 	valid := FlattenedFileObject{
-		ForkCount:               2,
-		FlatFileInformationFork: NewFlatFileInformationFork("a.txt", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "ttxt"}),
-		FlatFileDataForkHeader:  FlatFileForkHeader{ForkType: ForkTypeDATA, DataSize: 4},
+		ForkCount:  2,
+		Info:       NewInfoFork("a.txt", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "ttxt"}),
+		DataHeader: ForkHeader{ForkType: ForkTypeDATA, DataSize: 4},
 	}
 	good, err := valid.MarshalBinary()
 	require.NoError(t, err)
 	infoHeader := flatFileHeaderLen
-	dataHeader := len(good) - flatFileForkHeaderLen
+	dataHeader := len(good) - forkHeaderLen
 
 	tests := []struct {
 		name   string
@@ -284,17 +284,17 @@ func TestFlattenedFileObject_ReadFromAcceptsLooseLabels(t *testing.T) {
 			var ffo FlattenedFileObject
 			_, err := ffo.ReadFrom(bytes.NewReader(b))
 			require.NoError(t, err)
-			assert.Equal(t, valid.FlatFileInformationFork.Name, ffo.FlatFileInformationFork.Name)
-			assert.Equal(t, uint32(4), ffo.FlatFileDataForkHeader.DataSize)
+			assert.Equal(t, valid.Info.Name, ffo.Info.Name)
+			assert.Equal(t, uint32(4), ffo.DataHeader.DataSize)
 		})
 	}
 }
 
 func TestFlattenedFileObject_ReadFromCountsBytes(t *testing.T) {
 	ffo := FlattenedFileObject{
-		ForkCount:               2,
-		FlatFileInformationFork: NewFlatFileInformationFork("a.txt", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "ttxt"}),
-		FlatFileDataForkHeader:  FlatFileForkHeader{ForkType: ForkTypeDATA},
+		ForkCount:  2,
+		Info:       NewInfoFork("a.txt", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "ttxt"}),
+		DataHeader: ForkHeader{ForkType: ForkTypeDATA},
 	}
 	b, err := ffo.MarshalBinary()
 	require.NoError(t, err)
@@ -303,7 +303,7 @@ func TestFlattenedFileObject_ReadFromCountsBytes(t *testing.T) {
 	n, err := decoded.ReadFrom(bytes.NewReader(append(b, "data"...)))
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(b)), n, "ReadFrom stops after the data fork header")
-	assert.Equal(t, []byte("a.txt"), decoded.FlatFileInformationFork.Name)
+	assert.Equal(t, []byte("a.txt"), decoded.Info.Name)
 }
 
 // The flattened file object as the protocol lays it out, built by hand.
@@ -311,7 +311,7 @@ func TestFlattenedFileObject_MarshalBinary_bytes(t *testing.T) {
 	date := FileTime{0x07, 0xe8, 0, 0, 0xe0, 0x01, 0x02, 0x03}
 	ffo := FlattenedFileObject{
 		ForkCount: 3,
-		FlatFileInformationFork: FlatFileInformationFork{
+		Info: InfoFork{
 			Platform:         PlatformAMAC,
 			TypeSignature:    "TEXT",
 			CreatorSignature: "ttxt",
@@ -323,7 +323,7 @@ func TestFlattenedFileObject_MarshalBinary_bytes(t *testing.T) {
 			Name:             []byte("a.txt"),
 			Comment:          []byte("hi"),
 		},
-		FlatFileDataForkHeader: FlatFileForkHeader{ForkType: ForkTypeDATA, DataSize: 0x0a0b0c0d},
+		DataHeader: ForkHeader{ForkType: ForkTypeDATA, DataSize: 0x0a0b0c0d},
 	}
 
 	info := []byte("AMACTEXTttxt")
@@ -361,27 +361,27 @@ func TestFlattenedFileObject_MarshalBinary_bytes(t *testing.T) {
 	assert.Equal(t, ffo, back)
 }
 
-func TestFlatFileForkHeader_bytes(t *testing.T) {
-	h := FlatFileForkHeader{ForkType: ForkTypeMACR, CompressionType: 0x01020304, DataSize: 0x0a0b0c0d}
+func TestForkHeader_bytes(t *testing.T) {
+	h := ForkHeader{ForkType: ForkTypeMACR, CompressionType: 0x01020304, DataSize: 0x0a0b0c0d}
 	want := []byte{'M', 'A', 'C', 'R', 1, 2, 3, 4, 0, 0, 0, 0, 0x0a, 0x0b, 0x0c, 0x0d}
 	got, err := h.MarshalBinary()
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 
-	var back FlatFileForkHeader
+	var back ForkHeader
 	require.NoError(t, back.UnmarshalBinary(got))
 	assert.Equal(t, h, back)
 	assert.Error(t, back.UnmarshalBinary(got[:15]))
 }
 
 // The decoded fork owns its name and comment: changing the input afterwards changes nothing.
-func TestFlatFileInformationFork_UnmarshalBinary_copiesInput(t *testing.T) {
-	src := NewFlatFileInformationFork("name", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "ttxt"})
+func TestInfoFork_UnmarshalBinary_copiesInput(t *testing.T) {
+	src := NewInfoFork("name", FileTime{}, FileType{TypeCode: "TEXT", CreatorCode: "ttxt"})
 	src.Comment = []byte("comment")
 	b, err := src.MarshalBinary()
 	require.NoError(t, err)
 
-	var got FlatFileInformationFork
+	var got InfoFork
 	require.NoError(t, got.UnmarshalBinary(b))
 	for i := range b {
 		b[i] = 'X'
@@ -390,9 +390,9 @@ func TestFlatFileInformationFork_UnmarshalBinary_copiesInput(t *testing.T) {
 	assert.Equal(t, []byte("comment"), got.Comment)
 }
 
-func TestFlatFileInformationFork_MarshalBinary_limits(t *testing.T) {
-	_, err := FlatFileInformationFork{Name: make([]byte, 65536)}.MarshalBinary()
+func TestInfoFork_MarshalBinary_limits(t *testing.T) {
+	_, err := InfoFork{Name: make([]byte, 65536)}.MarshalBinary()
 	require.Error(t, err)
-	_, err = FlatFileInformationFork{Comment: make([]byte, 65536)}.MarshalBinary()
+	_, err = InfoFork{Comment: make([]byte, 65536)}.MarshalBinary()
 	require.Error(t, err)
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewsCategoryListData15_MarshalBinary(t *testing.T) {
+func TestNewsItem_MarshalBinary(t *testing.T) {
 	type fields struct {
 		Type  NewsItemType
 		Name  string
@@ -58,12 +58,12 @@ func TestNewsCategoryListData15_MarshalBinary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			newscat := &NewsCategoryListData15{
+			item := &NewsItem{
 				Type:  tt.fields.Type,
 				Name:  tt.fields.Name,
 				Count: tt.fields.Count,
 			}
-			gotData, err := newscat.MarshalBinary()
+			gotData, err := item.MarshalBinary()
 			if (err != nil) != tt.wantErr {
 				t.Errorf("MarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -94,8 +94,8 @@ func artEntryBytes(id uint32, ts NewsTime, parent, flags uint32, title, poster s
 
 var sampleTime = NewsTime{0x07, 0xe8, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03}
 
-func TestNewsArtList_MarshalBinary(t *testing.T) {
-	nal := NewsArtList{
+func TestNewsArticleInfo_MarshalBinary(t *testing.T) {
+	info := NewsArticleInfo{
 		ID:          0x00010203,
 		TimeStamp:   sampleTime,
 		ParentID:    7,
@@ -104,27 +104,27 @@ func TestNewsArtList_MarshalBinary(t *testing.T) {
 		Poster:      "Test Poster",
 		ArticleSize: 0x000a,
 	}
-	got, err := nal.MarshalBinary()
+	got, err := info.MarshalBinary()
 	require.NoError(t, err)
 	assert.Equal(t, artEntryBytes(0x00010203, sampleTime, 7, 0x01020304, "Test Title", "Test Poster", 0x000a), got)
 	assert.Len(t, got, 58, "4 ID + 8 timestamp + 4 parent + 4 flags + 2 flavor count + 11 title + 12 poster + 11 flavor + 2 size")
 
-	var back NewsArtList
+	var back NewsArticleInfo
 	require.NoError(t, back.UnmarshalBinary(got))
-	assert.Equal(t, nal, back)
+	assert.Equal(t, info, back)
 }
 
-func TestNewsArtList_MarshalBinary_limits(t *testing.T) {
-	_, err := NewsArtList{Title: strings.Repeat("t", 255), Poster: strings.Repeat("p", 255)}.MarshalBinary()
+func TestNewsArticleInfo_MarshalBinary_limits(t *testing.T) {
+	_, err := NewsArticleInfo{Title: strings.Repeat("t", 255), Poster: strings.Repeat("p", 255)}.MarshalBinary()
 	require.NoError(t, err)
-	_, err = NewsArtList{Title: strings.Repeat("t", 256)}.MarshalBinary()
+	_, err = NewsArticleInfo{Title: strings.Repeat("t", 256)}.MarshalBinary()
 	require.ErrorContains(t, err, "title of 256 bytes exceeds the 255 byte limit")
-	_, err = NewsArtList{Poster: strings.Repeat("p", 256)}.MarshalBinary()
+	_, err = NewsArticleInfo{Poster: strings.Repeat("p", 256)}.MarshalBinary()
 	require.ErrorContains(t, err, "poster of 256 bytes exceeds the 255 byte limit")
 }
 
 // An entry's flavor list is read by its count: the size is the first flavor's.
-func TestNewsArtList_UnmarshalBinary_flavors(t *testing.T) {
+func TestNewsArticleInfo_UnmarshalBinary_flavors(t *testing.T) {
 	head := binary.BigEndian.AppendUint32(nil, 9)
 	head = append(head, sampleTime[:]...)
 	head = append(head, make([]byte, 8)...) // parent, flags
@@ -132,38 +132,38 @@ func TestNewsArtList_UnmarshalBinary_flavors(t *testing.T) {
 
 	t.Run("no flavors", func(t *testing.T) {
 		b := append(append(append([]byte{}, head...), 0, 0), names...)
-		var nal NewsArtList
-		require.NoError(t, nal.UnmarshalBinary(b))
-		assert.Equal(t, NewsArtList{ID: 9, TimeStamp: sampleTime, Title: "T", Poster: "P"}, nal)
+		var info NewsArticleInfo
+		require.NoError(t, info.UnmarshalBinary(b))
+		assert.Equal(t, NewsArticleInfo{ID: 9, TimeStamp: sampleTime, Title: "T", Poster: "P"}, info)
 	})
 	t.Run("two flavors", func(t *testing.T) {
 		b := append(append(append([]byte{}, head...), 0, 2), names...)
 		b = append(b, 1, 'a', 0x00, 0x05)
 		b = append(b, 1, 'b', 0x00, 0x06)
-		var nal NewsArtList
-		require.NoError(t, nal.UnmarshalBinary(b))
-		assert.Equal(t, uint16(5), nal.ArticleSize)
+		var info NewsArticleInfo
+		require.NoError(t, info.UnmarshalBinary(b))
+		assert.Equal(t, uint16(5), info.ArticleSize)
 	})
 	t.Run("a flavor without its size", func(t *testing.T) {
 		b := append(append(append([]byte{}, head...), 0, 1), names...)
 		b = append(b, 1, 'a', 0x00)
-		var nal NewsArtList
-		require.Error(t, nal.UnmarshalBinary(b))
+		var info NewsArticleInfo
+		require.Error(t, info.UnmarshalBinary(b))
 	})
 	t.Run("a flavor that runs past the data", func(t *testing.T) {
 		b := append(append(append([]byte{}, head...), 0, 1), names...)
 		b = append(b, 10, 't', 'e', 'x', 't')
-		var nal NewsArtList
-		require.Error(t, nal.UnmarshalBinary(b))
+		var info NewsArticleInfo
+		require.Error(t, info.UnmarshalBinary(b))
 	})
 }
 
-func TestNewsArtListData_MarshalBinary(t *testing.T) {
-	nald := NewsArtListData{
+func TestNewsArticleList_MarshalBinary(t *testing.T) {
+	list := NewsArticleList{
 		ID:          0x00010203,
 		Name:        "test",
 		Description: "desc",
-		Articles: []NewsArtList{
+		Articles: []NewsArticleInfo{
 			{ID: 1, TimeStamp: sampleTime, Title: "First", Poster: "A", ArticleSize: 4},
 			{ID: 2, TimeStamp: sampleTime, ParentID: 1, Title: "Second", Poster: "B", ArticleSize: 3},
 		},
@@ -177,30 +177,30 @@ func TestNewsArtListData_MarshalBinary(t *testing.T) {
 	want = append(want, artEntryBytes(1, sampleTime, 0, 0, "First", "A", 4)...)
 	want = append(want, artEntryBytes(2, sampleTime, 1, 0, "Second", "B", 3)...)
 
-	got, err := nald.MarshalBinary()
+	got, err := list.MarshalBinary()
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 
-	empty, err := NewsArtListData{}.MarshalBinary()
+	empty, err := NewsArticleList{}.MarshalBinary()
 	require.NoError(t, err)
 	assert.Equal(t, []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, empty)
 }
 
-func TestNewsArtListData_MarshalBinary_limits(t *testing.T) {
-	_, err := NewsArtListData{Name: strings.Repeat("n", 256)}.MarshalBinary()
+func TestNewsArticleList_MarshalBinary_limits(t *testing.T) {
+	_, err := NewsArticleList{Name: strings.Repeat("n", 256)}.MarshalBinary()
 	require.ErrorContains(t, err, "name of 256 bytes exceeds the 255 byte limit")
-	_, err = NewsArtListData{Description: strings.Repeat("d", 256)}.MarshalBinary()
+	_, err = NewsArticleList{Description: strings.Repeat("d", 256)}.MarshalBinary()
 	require.ErrorContains(t, err, "description of 256 bytes exceeds the 255 byte limit")
-	_, err = NewsArtListData{Articles: []NewsArtList{{Title: strings.Repeat("t", 256)}}}.MarshalBinary()
+	_, err = NewsArticleList{Articles: []NewsArticleInfo{{Title: strings.Repeat("t", 256)}}}.MarshalBinary()
 	require.ErrorContains(t, err, "news article 1")
 }
 
-func TestNewsArtListData_UnmarshalBinary(t *testing.T) {
+func TestNewsArticleList_UnmarshalBinary(t *testing.T) {
 	entry := artEntryBytes(5, sampleTime, 0, 0, "Hi", "Al", 2)
 	tests := []struct {
 		name    string
 		input   []byte
-		want    NewsArtListData
+		want    NewsArticleList
 		wantErr bool
 	}{
 		{
@@ -213,7 +213,7 @@ func TestNewsArtListData_UnmarshalBinary(t *testing.T) {
 				0x04,                   // Description length: 4
 				0x64, 0x65, 0x73, 0x63, // Description: "desc"
 			},
-			want: NewsArtListData{ID: 0x00010203, Name: "test", Description: "desc"},
+			want: NewsArticleList{ID: 0x00010203, Name: "test", Description: "desc"},
 		},
 		{
 			name: "empty name and description",
@@ -223,7 +223,7 @@ func TestNewsArtListData_UnmarshalBinary(t *testing.T) {
 				0x00, // Name length: 0
 				0x00, // Description length: 0
 			},
-			want: NewsArtListData{ID: 0xFFFEFDFC},
+			want: NewsArticleList{ID: 0xFFFEFDFC},
 		},
 		{
 			name: "one article",
@@ -233,7 +233,7 @@ func TestNewsArtListData_UnmarshalBinary(t *testing.T) {
 				0x01, 'A',
 				0x00,
 			}, entry...),
-			want: NewsArtListData{Name: "A", Articles: []NewsArtList{
+			want: NewsArticleList{Name: "A", Articles: []NewsArticleInfo{
 				{ID: 5, TimeStamp: sampleTime, Title: "Hi", Poster: "Al", ArticleSize: 2},
 			}},
 		},
@@ -273,37 +273,37 @@ func TestNewsArtListData_UnmarshalBinary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var nald NewsArtListData
-			err := nald.UnmarshalBinary(tt.input)
+			var list NewsArticleList
+			err := list.UnmarshalBinary(tt.input)
 			if tt.wantErr {
 				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, nald)
+			assert.Equal(t, tt.want, list)
 		})
 	}
 }
 
-func TestNewsArtListData_RoundTrip(t *testing.T) {
-	for _, nald := range []NewsArtListData{
+func TestNewsArticleList_RoundTrip(t *testing.T) {
+	for _, list := range []NewsArticleList{
 		{},
 		{ID: 0xFFEEDDCC, Name: "Articles", Description: "Article Description"},
 		{
 			ID:          0x12345678,
 			Name:        strings.Repeat("n", 255),
 			Description: strings.Repeat("d", 255),
-			Articles: []NewsArtList{
+			Articles: []NewsArticleInfo{
 				{ID: 1, TimeStamp: sampleTime, Flags: 1, Title: "a", Poster: "b", ArticleSize: 100},
 				{ID: 2, ParentID: 1, Title: strings.Repeat("t", 255), Poster: strings.Repeat("p", 255)},
 			},
 		},
 	} {
-		data, err := nald.MarshalBinary()
+		data, err := list.MarshalBinary()
 		require.NoError(t, err)
-		var result NewsArtListData
+		var result NewsArticleList
 		require.NoError(t, result.UnmarshalBinary(data))
-		assert.Equal(t, nald, result)
+		assert.Equal(t, list, result)
 	}
 }
 
@@ -364,7 +364,7 @@ func TestNewsPathScanner(t *testing.T) {
 	}
 }
 
-func TestNewsCategoryListData15_UnmarshalBinary(t *testing.T) {
+func TestNewsItem_UnmarshalBinary(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    []byte
@@ -426,27 +426,27 @@ func TestNewsCategoryListData15_UnmarshalBinary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			newscat := &NewsCategoryListData15{}
-			err := newscat.UnmarshalBinary(tt.input)
+			item := &NewsItem{}
+			err := item.UnmarshalBinary(tt.input)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("UnmarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			assert.Equal(t, tt.wantType, newscat.Type)
-			assert.Equal(t, tt.wantName, newscat.Name)
+			assert.Equal(t, tt.wantType, item.Type)
+			assert.Equal(t, tt.wantName, item.Name)
 		})
 	}
 }
 
-func TestNewsCategoryListData15_RoundTrip(t *testing.T) {
+func TestNewsItem_RoundTrip(t *testing.T) {
 	tests := []struct {
 		name    string
-		newscat NewsCategoryListData15
+		item    NewsItem
 		wantErr bool
 	}{
 		{
 			name: "bundle round trip",
-			newscat: NewsCategoryListData15{
+			item: NewsItem{
 				Type:  NewsBundle,
 				Name:  "Test Bundle",
 				Count: 1,
@@ -455,7 +455,7 @@ func TestNewsCategoryListData15_RoundTrip(t *testing.T) {
 		},
 		{
 			name: "category round trip",
-			newscat: NewsCategoryListData15{
+			item: NewsItem{
 				Type:  NewsCategory,
 				Name:  "Test Category",
 				Count: 1,
@@ -464,7 +464,7 @@ func TestNewsCategoryListData15_RoundTrip(t *testing.T) {
 		},
 		{
 			name: "empty name round trip",
-			newscat: NewsCategoryListData15{
+			item: NewsItem{
 				Type: NewsBundle,
 				Name: "",
 			},
@@ -474,28 +474,28 @@ func TestNewsCategoryListData15_RoundTrip(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Encode the struct
-			data, err := tt.newscat.MarshalBinary()
+			data, err := tt.item.MarshalBinary()
 			if (err != nil) != tt.wantErr {
 				t.Errorf("MarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 
 			// Decode the bytes into a new struct
-			result := &NewsCategoryListData15{}
+			result := &NewsItem{}
 			if err := result.UnmarshalBinary(data); (err != nil) != tt.wantErr {
 				t.Errorf("UnmarshalBinary() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 
 			// Verify the round trip
-			assert.Equal(t, tt.newscat.Type, result.Type)
-			assert.Equal(t, tt.newscat.Name, result.Name)
-			assert.Equal(t, tt.newscat.Count, result.Count)
+			assert.Equal(t, tt.item.Type, result.Type)
+			assert.Equal(t, tt.item.Name, result.Name)
+			assert.Equal(t, tt.item.Count, result.Count)
 		})
 	}
 }
 
-func TestNewsCategoryListData15_UnmarshalBinary_Chunks(t *testing.T) {
+func TestNewsItem_UnmarshalBinary_Chunks(t *testing.T) {
 	tests := []struct {
 		name     string
 		chunks   [][]byte
@@ -528,16 +528,16 @@ func TestNewsCategoryListData15_UnmarshalBinary_Chunks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// The decoder takes a whole buffer: the chunks decode once joined.
-			newscat := &NewsCategoryListData15{}
-			require.NoError(t, newscat.UnmarshalBinary(bytes.Join(tt.chunks, nil)))
-			assert.Equal(t, tt.wantType, newscat.Type)
-			assert.Equal(t, tt.wantName, newscat.Name)
+			item := &NewsItem{}
+			require.NoError(t, item.UnmarshalBinary(bytes.Join(tt.chunks, nil)))
+			assert.Equal(t, tt.wantType, item.Type)
+			assert.Equal(t, tt.wantName, item.Name)
 		})
 	}
 }
 
-func TestNewsCategoryListData15_bytes(t *testing.T) {
-	cat := NewsCategoryListData15{Type: NewsCategory, Count: 1, Name: "bar"}
+func TestNewsItem_bytes(t *testing.T) {
+	cat := NewsItem{Type: NewsCategory, Count: 1, Name: "bar"}
 	want := []byte{
 		0x00, 0x03,
 		0x00, 0x01,
@@ -555,23 +555,23 @@ func TestNewsCategoryListData15_bytes(t *testing.T) {
 	for i := 4; i < 4+newsCategorySerialsLen; i++ {
 		fromServer[i] = byte(i)
 	}
-	var back NewsCategoryListData15
+	var back NewsItem
 	require.NoError(t, back.UnmarshalBinary(fromServer))
 	assert.Equal(t, cat, back)
 }
 
-func TestNewsCategoryListData15_MarshalBinary_nameLimit(t *testing.T) {
+func TestNewsItem_MarshalBinary_nameLimit(t *testing.T) {
 	for _, typ := range []NewsItemType{NewsBundle, NewsCategory} {
-		_, err := NewsCategoryListData15{Type: typ, Name: strings.Repeat("n", 255)}.MarshalBinary()
+		_, err := NewsItem{Type: typ, Name: strings.Repeat("n", 255)}.MarshalBinary()
 		require.NoError(t, err)
-		_, err = NewsCategoryListData15{Type: typ, Name: strings.Repeat("n", 256)}.MarshalBinary()
+		_, err = NewsItem{Type: typ, Name: strings.Repeat("n", 256)}.MarshalBinary()
 		require.ErrorContains(t, err, "256 bytes exceeds the 255 byte limit")
 	}
 }
 
 // A failed decode leaves the value as it was.
-func TestNewsCategoryListData15_UnmarshalBinary_atomic(t *testing.T) {
-	cat := NewsCategoryListData15{Type: NewsBundle, Count: 3, Name: "kept"}
+func TestNewsItem_UnmarshalBinary_atomic(t *testing.T) {
+	cat := NewsItem{Type: NewsBundle, Count: 3, Name: "kept"}
 	require.Error(t, cat.UnmarshalBinary([]byte{0x00, 0x03, 0x00, 0x01, 0x01}))
-	assert.Equal(t, NewsCategoryListData15{Type: NewsBundle, Count: 3, Name: "kept"}, cat)
+	assert.Equal(t, NewsItem{Type: NewsBundle, Count: 3, Name: "kept"}, cat)
 }

@@ -13,13 +13,13 @@ import (
 func TestUnmarshalBinary_Truncated(t *testing.T) {
 	user := User{ID: 1, Icon: 2, Flags: 0, Name: "alice"}
 	file := FileNameWithInfo{Name: []byte("readme.txt")}
-	articles := NewsArtListData{ID: 1, Name: "n", Description: "d", Articles: []NewsArtList{{ID: 2, Title: "t", Poster: "p", ArticleSize: 3}}}
-	article := NewsArtList{ID: 2, Title: "t", Poster: "p", ArticleSize: 3}
-	path := NewFilePath("a", "bc")
-	header := FileHeader{Path: NewFilePath("a", "bc")}
-	resume := FileResumeData{Forks: []ForkInfo{{Fork: ForkTypeDATA, Offset: 1}}}
-	forkHeader := FlatFileForkHeader{ForkType: ForkTypeDATA, DataSize: 1}
-	category := NewsCategoryListData15{Type: NewsCategory, Name: "General"}
+	articles := NewsArticleList{ID: 1, Name: "n", Description: "d", Articles: []NewsArticleInfo{{ID: 2, Title: "t", Poster: "p", ArticleSize: 3}}}
+	article := NewsArticleInfo{ID: 2, Title: "t", Poster: "p", ArticleSize: 3}
+	path := FilePath{"a", "bc"}
+	header := FolderItemHeader{Path: FilePath{"a", "bc"}}
+	resume := FileResumeData{Forks: []ForkOffset{{Fork: ForkTypeDATA, Offset: 1}}}
+	forkHeader := ForkHeader{ForkType: ForkTypeDATA, DataSize: 1}
+	category := NewsItem{Type: NewsCategory, Name: "General"}
 	transfer := TransferHeader{RefNum: [4]byte{1, 2, 3, 4}, DataSize: 5}
 
 	tests := []struct {
@@ -29,13 +29,13 @@ func TestUnmarshalBinary_Truncated(t *testing.T) {
 	}{
 		{"User", user, func() encoding.BinaryUnmarshaler { return &User{} }},
 		{"FileNameWithInfo", file, func() encoding.BinaryUnmarshaler { return &FileNameWithInfo{} }},
-		{"NewsArtListData", articles, func() encoding.BinaryUnmarshaler { return &NewsArtListData{} }},
-		{"NewsCategoryListData15", category, func() encoding.BinaryUnmarshaler { return &NewsCategoryListData15{} }},
-		{"NewsArtList", article, func() encoding.BinaryUnmarshaler { return &NewsArtList{} }},
+		{"NewsArticleList", articles, func() encoding.BinaryUnmarshaler { return &NewsArticleList{} }},
+		{"NewsItem", category, func() encoding.BinaryUnmarshaler { return &NewsItem{} }},
+		{"NewsArticleInfo", article, func() encoding.BinaryUnmarshaler { return &NewsArticleInfo{} }},
 		{"FilePath", path, func() encoding.BinaryUnmarshaler { return &FilePath{} }},
-		{"FileHeader", header, func() encoding.BinaryUnmarshaler { return &FileHeader{} }},
+		{"FolderItemHeader", header, func() encoding.BinaryUnmarshaler { return &FolderItemHeader{} }},
 		{"FileResumeData", resume, func() encoding.BinaryUnmarshaler { return &FileResumeData{} }},
-		{"FlatFileForkHeader", forkHeader, func() encoding.BinaryUnmarshaler { return &FlatFileForkHeader{} }},
+		{"ForkHeader", forkHeader, func() encoding.BinaryUnmarshaler { return &ForkHeader{} }},
 		{"TransferHeader", transfer, func() encoding.BinaryUnmarshaler { return &TransferHeader{} }},
 	}
 	for _, tt := range tests {
@@ -112,7 +112,7 @@ func TestUnmarshalBinary_DoesNotAliasInput(t *testing.T) {
 		var fp FilePath
 		require.NoError(t, fp.UnmarshalBinary(b))
 		scribble(b)
-		assert.Equal(t, []byte("dir"), fp.Items[0].Name)
+		assert.Equal(t, FilePath{"dir"}, fp)
 	})
 
 	t.Run("ServerRecord", func(t *testing.T) {
@@ -129,6 +129,5 @@ func TestFilePath_UnmarshalBinaryReplacesItems(t *testing.T) {
 	var fp FilePath
 	require.NoError(t, fp.UnmarshalBinary([]byte{0, 2, 0, 0, 1, 'a', 0, 0, 1, 'b'}))
 	require.NoError(t, fp.UnmarshalBinary([]byte{0, 1, 0, 0, 1, 'c'}))
-	require.Len(t, fp.Items, 1)
-	assert.Equal(t, []byte("c"), fp.Items[0].Name)
+	assert.Equal(t, FilePath{"c"}, fp)
 }

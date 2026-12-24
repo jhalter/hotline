@@ -70,7 +70,7 @@ func ServeFolderDownload(rw io.ReadWriter, root string) error {
 	}
 
 	return walkFolder(root, func(fullPath, relPath string, d fs.DirEntry) error {
-		header := hotline.FileHeader{Path: hotline.NewFilePath(strings.Split(relPath, "/")...), IsFolder: d.IsDir()}
+		header := hotline.FolderItemHeader{Path: strings.Split(relPath, "/"), IsFolder: d.IsDir()}
 		if err := writeBinary(rw, header); err != nil {
 			return fmt.Errorf("send item header %q: %w", relPath, err)
 		}
@@ -143,7 +143,7 @@ func sendFile(w io.Writer, fullPath, name string, offset int64) error {
 	if err := writeBinary(w, ffo); err != nil {
 		return err
 	}
-	_, err = io.CopyN(w, f, int64(ffo.FlatFileDataForkHeader.DataSize)) // as announced, even if the file grew
+	_, err = io.CopyN(w, f, int64(ffo.DataHeader.DataSize)) // as announced, even if the file grew
 	return err
 }
 
@@ -156,9 +156,9 @@ func FileObject(name string, info fs.FileInfo, dataSize int64) (*hotline.Flatten
 	}
 	ft := hotline.FileTypeFromFilename(name)
 	return &hotline.FlattenedFileObject{
-		ForkCount:               2,
-		FlatFileInformationFork: hotline.NewFlatFileInformationFork(name, hotline.NewFileTime(info.ModTime()), ft),
-		FlatFileDataForkHeader:  hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeDATA, DataSize: uint32(dataSize)},
+		ForkCount:  2,
+		Info:       hotline.NewInfoFork(name, hotline.NewFileTime(info.ModTime()), ft),
+		DataHeader: hotline.ForkHeader{ForkType: hotline.ForkTypeDATA, DataSize: uint32(dataSize)},
 	}, nil
 }
 
@@ -175,11 +175,11 @@ func ReceiveFolderUpload(rw io.ReadWriter, root string, itemCount int) error {
 	}
 
 	for i := range itemCount {
-		header, err := readFileHeader(rw)
+		header, err := readItemHeader(rw)
 		if err != nil {
 			return fmt.Errorf("read header of item %d: %w", i+1, err)
 		}
-		if header.Path.Len() == 0 {
+		if len(header.Path) == 0 {
 			return fmt.Errorf("item %d has an empty path", i+1)
 		}
 		itemPath, err := localPath(root, header.Path)
@@ -222,7 +222,7 @@ func receiveFile(rw io.ReadWriter, itemPath string) error {
 			return err
 		}
 		resume, err := hotline.FileResumeData{
-			Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: uint32(partial.Size())}},
+			Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: uint32(partial.Size())}},
 		}.MarshalBinary()
 		if err != nil {
 			return err
@@ -256,18 +256,18 @@ func receiveFile(rw io.ReadWriter, itemPath string) error {
 	return writeAction(rw, hotline.FolderActionNextFile)
 }
 
-// readFileHeader reads a folder item header: its 2-byte size, then the rest of it.
-func readFileHeader(r io.Reader) (hotline.FileHeader, error) {
+// readItemHeader reads a folder item header: its 2-byte size, then the rest of it.
+func readItemHeader(r io.Reader) (hotline.FolderItemHeader, error) {
 	var size [2]byte
 	if _, err := io.ReadFull(r, size[:]); err != nil {
-		return hotline.FileHeader{}, err
+		return hotline.FolderItemHeader{}, err
 	}
 	b := make([]byte, 2+int(binary.BigEndian.Uint16(size[:])))
 	copy(b, size[:])
 	if _, err := io.ReadFull(r, b[2:]); err != nil {
-		return hotline.FileHeader{}, err
+		return hotline.FolderItemHeader{}, err
 	}
-	var h hotline.FileHeader
+	var h hotline.FolderItemHeader
 	err := h.UnmarshalBinary(b)
 	return h, err
 }
@@ -279,8 +279,7 @@ var errInvalidPath = errors.New("invalid path item")
 // inside its parent: it may not be empty, "." or "..", or contain a path separator or NUL.
 func localPath(root string, p hotline.FilePath) (string, error) {
 	elems := []string{root}
-	for _, item := range p.Items {
-		name := string(item.Name)
+	for _, name := range p {
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
 			return "", fmt.Errorf("%w: %q", errInvalidPath, name)
 		}

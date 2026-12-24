@@ -29,12 +29,7 @@ func TestFilePath_UnmarshalBinary(t *testing.T) {
 				0x08,
 				0x41, 0x20, 0x53, 0x75, 0x62, 0x44, 0x69, 0x72,
 			}},
-			want: FilePath{
-				Items: []FilePathItem{
-					{Name: []byte("First Level Dir")},
-					{Name: []byte("A SubDir")},
-				},
-			},
+			want:    FilePath{"First Level Dir", "A SubDir"},
 			wantErr: false,
 		},
 		{
@@ -42,9 +37,7 @@ func TestFilePath_UnmarshalBinary(t *testing.T) {
 			args: args{b: []byte{
 				0x00, 0x00,
 			}},
-			want: FilePath{
-				Items: []FilePathItem(nil),
-			},
+			want:    nil,
 			wantErr: false,
 		},
 	}
@@ -62,7 +55,7 @@ func TestFilePath_UnmarshalBinary(t *testing.T) {
 }
 
 func TestFilePath_MarshalBinary(t *testing.T) {
-	got, err := NewFilePath("First Level Dir", "A SubDir").MarshalBinary()
+	got, err := FilePath{"First Level Dir", "A SubDir"}.MarshalBinary()
 	require.NoError(t, err)
 	assert.Equal(t, []byte{
 		0x00, 0x02,
@@ -80,20 +73,24 @@ func TestFilePath_MarshalBinary(t *testing.T) {
 
 	var back FilePath
 	require.NoError(t, back.UnmarshalBinary(got))
-	assert.Equal(t, NewFilePath("First Level Dir", "A SubDir"), back)
+	assert.Equal(t, FilePath{"First Level Dir", "A SubDir"}, back)
 }
 
-// A name keeps a slash as a character: it is not split into two items.
-func TestNewFilePath_keepsSlashesInNames(t *testing.T) {
-	fp := NewFilePath("a/b", "c")
-	assert.Equal(t, 2, fp.Len())
-	assert.Equal(t, []byte("a/b"), fp.Items[0].Name)
+// Names are bytes, kept as they are: a slash does not split a name into two items, and a name need
+// not be UTF-8.
+func TestFilePath_KeepsNamesAsTheyAre(t *testing.T) {
+	want := FilePath{"a/b", "", "caf\x8e"}
+	b, err := want.MarshalBinary()
+	require.NoError(t, err)
+	var got FilePath
+	require.NoError(t, got.UnmarshalBinary(b))
+	assert.Equal(t, want, got)
 }
 
 func TestFilePath_MarshalBinary_nameLimit(t *testing.T) {
-	_, err := NewFilePath(string(bytes.Repeat([]byte{'x'}, 255))).MarshalBinary()
+	_, err := FilePath{string(bytes.Repeat([]byte{'x'}, 255))}.MarshalBinary()
 	require.NoError(t, err)
 
-	_, err = NewFilePath(string(bytes.Repeat([]byte{'x'}, 256))).MarshalBinary()
+	_, err = FilePath{string(bytes.Repeat([]byte{'x'}, 256))}.MarshalBinary()
 	require.ErrorContains(t, err, "256 bytes exceeds the 255 byte limit")
 }

@@ -18,8 +18,7 @@ func TestFilePathComponentLengths(t *testing.T) {
 			var fp FilePath
 			err := fp.UnmarshalBinary(append([]byte{0, 1}, component...))
 			require.NoError(t, err)
-			require.Len(t, fp.Items, 1)
-			assert.Equal(t, name, fp.Items[0].Name)
+			assert.Equal(t, FilePath{string(name)}, fp)
 		})
 	}
 }
@@ -53,7 +52,6 @@ func FuzzFilePathUnmarshal(f *testing.F) {
 		if err != nil {
 			return
 		}
-		require.Equal(t, fp.Len(), len(fp.Items))
 		if len(data) == 0 {
 			return // the root path, which has no encoded form of its own
 		}
@@ -63,9 +61,9 @@ func FuzzFilePathUnmarshal(f *testing.F) {
 		require.NoError(t, err)
 		want := bytes.Clone(data[:len(b)])
 		off := 2 // past the item count
-		for _, item := range fp.Items {
+		for _, name := range fp {
 			clear(want[off : off+2])
-			off += filePathItemHeaderLen + len(item.Name)
+			off += filePathItemHeaderLen + len(name)
 		}
 		require.Equal(t, want, b)
 	})

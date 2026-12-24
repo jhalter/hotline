@@ -61,7 +61,7 @@ func TestChatIDFromBytes(t *testing.T) {
 
 func TestFileResumeData_UnmarshalBinary(t *testing.T) {
 	// A well-formed buffer: 42-byte header with ForkCount=1, plus one 16-byte fork.
-	valid := make([]byte, resumeDataHeaderLen+forkInfoLen)
+	valid := make([]byte, resumeDataHeaderLen+forkOffsetLen)
 	valid[41] = 1 // ForkCount low byte
 
 	t.Run("valid single-fork buffer parses", func(t *testing.T) {

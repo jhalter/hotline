@@ -14,7 +14,7 @@ import (
 
 // resumeBytes builds resume data by hand, as the protocol lays it out, for the given forks and
 // offsets.
-func resumeBytes(forks ...ForkInfo) []byte {
+func resumeBytes(forks ...ForkOffset) []byte {
 	b := []byte("RFLT")
 	b = append(b, 0, 1)                // version
 	b = append(b, make([]byte, 34)...) // reserved
@@ -28,11 +28,11 @@ func resumeBytes(forks ...ForkInfo) []byte {
 }
 
 func TestFileResumeData_MarshalBinary(t *testing.T) {
-	forks := []ForkInfo{{Fork: ForkTypeDATA, Offset: 5}, {Fork: ForkTypeMACR, Offset: 0x01020304}}
+	forks := []ForkOffset{{Fork: ForkTypeDATA, Offset: 5}, {Fork: ForkTypeMACR, Offset: 0x01020304}}
 	b, err := FileResumeData{Forks: forks}.MarshalBinary()
 	require.NoError(t, err)
 	assert.Equal(t, resumeBytes(forks...), b)
-	assert.Len(t, b, resumeDataHeaderLen+2*forkInfoLen)
+	assert.Len(t, b, resumeDataHeaderLen+2*forkOffsetLen)
 }
 
 // FileResumeData implements the standard interfaces, so generic encoders can use it.
@@ -44,15 +44,15 @@ var (
 func TestFileResumeData_RoundTrip(t *testing.T) {
 	tests := []struct {
 		name  string
-		forks []ForkInfo
+		forks []ForkOffset
 	}{
 		{
 			name:  "two forks",
-			forks: []ForkInfo{{Fork: ForkTypeDATA, Offset: 5}, {Fork: ForkTypeINFO, Offset: 0x100}},
+			forks: []ForkOffset{{Fork: ForkTypeDATA, Offset: 5}, {Fork: ForkTypeINFO, Offset: 0x100}},
 		},
 		{
 			name: "three forks",
-			forks: []ForkInfo{
+			forks: []ForkOffset{
 				{Fork: ForkTypeDATA, Offset: 5},
 				{Fork: ForkTypeINFO, Offset: 0x100},
 				{Fork: ForkTypeMACR, Offset: 1},
@@ -74,18 +74,18 @@ func TestFileResumeData_RoundTrip(t *testing.T) {
 
 // Decoding replaces the forks held, rather than adding to them.
 func TestFileResumeData_UnmarshalBinary_replaces(t *testing.T) {
-	b := resumeBytes(ForkInfo{Fork: ForkTypeDATA, Offset: 7})
+	b := resumeBytes(ForkOffset{Fork: ForkTypeDATA, Offset: 7})
 	var frd FileResumeData
 	require.NoError(t, frd.UnmarshalBinary(b))
 	require.NoError(t, frd.UnmarshalBinary(b))
-	assert.Equal(t, []ForkInfo{{Fork: ForkTypeDATA, Offset: 7}}, frd.Forks)
+	assert.Equal(t, []ForkOffset{{Fork: ForkTypeDATA, Offset: 7}}, frd.Forks)
 }
 
 // The fork count is two bytes: a count of 256 or more is read in full, not by its low byte.
 func TestFileResumeData_UnmarshalBinary_fullForkCount(t *testing.T) {
-	forks := make([]ForkInfo, 257)
+	forks := make([]ForkOffset, 257)
 	for i := range forks {
-		forks[i] = ForkInfo{Fork: ForkTypeDATA, Offset: uint32(i)}
+		forks[i] = ForkOffset{Fork: ForkTypeDATA, Offset: uint32(i)}
 	}
 	var frd FileResumeData
 	require.NoError(t, frd.UnmarshalBinary(resumeBytes(forks...)))

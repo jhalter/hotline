@@ -23,15 +23,15 @@ func (a FolderAction) Bytes() []byte {
 	return binary.BigEndian.AppendUint16(nil, uint16(a))
 }
 
-// FileHeader precedes each item of a folder transfer: the item's path inside the folder, and
+// FolderItemHeader precedes each item of a folder transfer: the item's path inside the folder, and
 // whether it is a folder.
-type FileHeader struct {
+type FolderItemHeader struct {
 	Path     FilePath
 	IsFolder bool
 }
 
 // MarshalBinary encodes the header, preceded by its 2-byte size.
-func (fh FileHeader) MarshalBinary() ([]byte, error) {
+func (fh FolderItemHeader) MarshalBinary() ([]byte, error) {
 	path, err := fh.Path.MarshalBinary()
 	if err != nil {
 		return nil, err
@@ -50,7 +50,7 @@ func (fh FileHeader) MarshalBinary() ([]byte, error) {
 }
 
 // UnmarshalBinary decodes a header as MarshalBinary encodes it, including its 2-byte size.
-func (fh *FileHeader) UnmarshalBinary(b []byte) error {
+func (fh *FolderItemHeader) UnmarshalBinary(b []byte) error {
 	if len(b) < 4 {
 		return errors.New("file header shorter than its 4 byte minimum")
 	}
@@ -62,6 +62,6 @@ func (fh *FileHeader) UnmarshalBinary(b []byte) error {
 	if err := path.UnmarshalBinary(b[4 : 2+size]); err != nil {
 		return err
 	}
-	*fh = FileHeader{Path: path, IsFolder: binary.BigEndian.Uint16(b[2:4]) == 1}
+	*fh = FolderItemHeader{Path: path, IsFolder: binary.BigEndian.Uint16(b[2:4]) == 1}
 	return nil
 }

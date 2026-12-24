@@ -99,13 +99,13 @@ func TestUserFlags(t *testing.T) {
 	var f UserFlags
 	f.Set(UserFlagAdmin, true)
 	f.Set(UserFlagRefusePChat, true)
-	assert.True(t, f.Has(UserFlagAdmin))
-	assert.False(t, f.Has(UserFlagAway))
+	assert.True(t, f.IsSet(UserFlagAdmin))
+	assert.False(t, f.IsSet(UserFlagAway))
 	assert.Equal(t, []byte{0, 0b1010}, f.Bytes(), "admin is bit 1 and refuse private chat bit 3")
 
 	f.Set(UserFlagAdmin, false)
-	assert.False(t, f.Has(UserFlagAdmin))
-	assert.True(t, f.Has(UserFlagRefusePChat))
+	assert.False(t, f.IsSet(UserFlagAdmin))
+	assert.True(t, f.IsSet(UserFlagRefusePChat))
 }
 
 func TestIDs_Bytes(t *testing.T) {
@@ -141,8 +141,8 @@ func TestUserFlagAndOptionValues(t *testing.T) {
 	assert.Equal(t, UserOptions(4), UserOptAutoResponse)
 	var opts UserOptions
 	opts.Set(UserOptRefuseChat, true)
-	assert.True(t, opts.Has(UserOptRefuseChat))
-	assert.False(t, opts.Has(UserOptRefusePM))
+	assert.True(t, opts.IsSet(UserOptRefuseChat))
+	assert.False(t, opts.IsSet(UserOptRefusePM))
 	assert.Equal(t, []byte{0, 2}, opts.Bytes())
 	opts.Set(UserOptRefuseChat, false)
 	assert.Equal(t, UserOptions(0), opts)

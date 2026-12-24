@@ -7,15 +7,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFileHeader_MarshalBinary(t *testing.T) {
+func TestFolderItemHeader_MarshalBinary(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		header FileHeader
+		header FolderItemHeader
 		want   []byte
 	}{
 		{
 			name:   "file",
-			header: FileHeader{Path: NewFilePath("foo")},
+			header: FolderItemHeader{Path: FilePath{"foo"}},
 			want: []byte{
 				0x00, 0x0a, // size of what follows
 				0x00, 0x00, // type: file
@@ -26,7 +26,7 @@ func TestFileHeader_MarshalBinary(t *testing.T) {
 		},
 		{
 			name:   "folder",
-			header: FileHeader{Path: NewFilePath("a", "bc"), IsFolder: true},
+			header: FolderItemHeader{Path: FilePath{"a", "bc"}, IsFolder: true},
 			want: []byte{
 				0x00, 0x0d,
 				0x00, 0x01, // type: folder
@@ -41,20 +41,20 @@ func TestFileHeader_MarshalBinary(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 
-			var back FileHeader
+			var back FolderItemHeader
 			require.NoError(t, back.UnmarshalBinary(got))
 			assert.Equal(t, tc.header, back)
 		})
 	}
 }
 
-func TestFileHeader_MarshalBinary_nameLimit(t *testing.T) {
-	_, err := FileHeader{Path: NewFilePath(string(make([]byte, 256)))}.MarshalBinary()
+func TestFolderItemHeader_MarshalBinary_nameLimit(t *testing.T) {
+	_, err := FolderItemHeader{Path: FilePath{string(make([]byte, 256))}}.MarshalBinary()
 	require.Error(t, err)
 }
 
 // The size must cover the rest of the header exactly.
-func TestFileHeader_UnmarshalBinary_sizeMismatch(t *testing.T) {
-	var h FileHeader
+func TestFolderItemHeader_UnmarshalBinary_sizeMismatch(t *testing.T) {
+	var h FolderItemHeader
 	require.Error(t, h.UnmarshalBinary([]byte{0x00, 0x0b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x03, 'f', 'o', 'o'}))
 }

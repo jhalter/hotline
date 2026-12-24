@@ -10,7 +10,7 @@ import (
 type ForkWriters struct {
 	Data io.Writer // The data fork: the file's contents
 	Rsrc io.Writer // The resource fork, if the file has one
-	Info io.Writer // The information fork, encoded as by FlatFileInformationFork.MarshalBinary
+	Info io.Writer // The information fork, encoded as by InfoFork.MarshalBinary
 }
 
 // ReceiveFile reads a flattened file object from r, as a client sends it when uploading, and
@@ -24,7 +24,7 @@ func ReceiveFile(r io.Reader, w ForkWriters) error {
 	}
 
 	// Write the information fork
-	infoBytes, err := ffo.FlatFileInformationFork.MarshalBinary()
+	infoBytes, err := ffo.Info.MarshalBinary()
 	if err != nil {
 		return fmt.Errorf("encode the information fork: %w", err)
 	}
@@ -37,7 +37,7 @@ func ReceiveFile(r io.Reader, w ForkWriters) error {
 	}
 
 	if ffo.ForkCount == 3 {
-		if ffo.FlatFileResForkHeader, err = readForkHeader(r); err != nil {
+		if ffo.ResourceHeader, err = readForkHeader(r); err != nil {
 			return fmt.Errorf("read resource fork header: %w", err)
 		}
 
