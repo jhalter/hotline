@@ -38,9 +38,9 @@ type Config struct {
 	Login    string
 	Password string
 
-	// Username and IconID are how the user appears to others. With a Username, the client logs in
-	// as clients before 1.5 do, and the server lets the user in at once. Without one, it logs in
-	// as later clients do: the login leaves out both, and the client gives them in TranAgreed,
+	// Username and IconID are how the user appears to others. With both, the client logs in as
+	// clients before 1.5 do, and the server lets the user in at once. Without a Username, it logs
+	// in as later clients do: the login leaves out both, and the client gives them in TranAgreed,
 	// or in TranSetClientUserInfo to a server from before 1.5. See NewClient.
 	Username string
 	IconID   uint16
@@ -119,14 +119,16 @@ func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 // Dial gives, such as TLS or a wrapper of your own.
 //
 // The login gives the client's version as 190, that of Hotline 1.9. What comes next depends on
-// cfg.Username, as Hotline servers from 1.5 on take the user's name in one of two ways:
+// cfg, as Hotline Server 1.9.1 takes the user's name in one of two ways:
 //
-//   - With a Username, the user is in once the server accepts the login. The server may still send
-//     TranShowAgreement, but the original servers refuse TranAgreed as an unknown transaction.
-//   - Without one, the server sends TranShowAgreement and waits for TranAgreed, which gives the
-//     user's name, icon and options. The original servers close the connection if anything else
-//     is sent first. A server from before 1.5, whose reply to the login has no version or one
-//     below 150, does not know TranAgreed: send it TranSetClientUserInfo instead.
+//   - With a Username and an IconID other than 0, the user is in once the server accepts the
+//     login. The server still sends TranShowAgreement, but refuses TranAgreed as an unknown
+//     transaction.
+//   - Without either, the server sends TranShowAgreement and waits for TranAgreed, which gives
+//     the user's name, icon and options. It closes the connection if anything else is sent first.
+//
+// A server from before 1.5, whose reply to the login has no version or one below 150, does not
+// know TranAgreed: if cfg has no Username, send it TranSetClientUserInfo instead.
 //
 // If the server refuses the login, NewClient returns its reply's error, a *ReplyError. ctx bounds
 // the handshake and login: its deadline applies to conn while they run, and if ctx ends first,
@@ -180,8 +182,8 @@ func (c *Client) login(cfg Config) error {
 		NewField(FieldUserPassword, Obfuscate([]byte(cfg.Password))),
 		NewField(FieldVersion, binary.BigEndian.AppendUint16(nil, loginVersion)),
 	)
-	// The original servers take a login with either field, even an empty one, as that of a client
-	// from before 1.5, which never sends TranAgreed.
+	// Hotline Server 1.9.1 takes a login with both a name and an icon other than 0 as that of a
+	// client from before 1.5, which never sends TranAgreed.
 	if cfg.Username != "" {
 		req.Fields = append(req.Fields,
 			NewField(FieldUserName, []byte(cfg.Username)),
