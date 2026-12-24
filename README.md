@@ -123,6 +123,12 @@ For fuller examples than the ones above, see the two programs built on this pack
 
 The API is not yet stable. Expect breaking changes before v1.0.0.
 
+## License
+
+The library is under the [MIT license](LICENSE.txt). [docs/PROTOCOL.md](docs/PROTOCOL.md) is not: it
+is based on Hotsprings Inc.'s protocol documentation, and is under the
+[GPL](docs/LICENSE).
+
 ## Development
 
 ```

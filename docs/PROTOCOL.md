@@ -1,5 +1,12 @@
 # The Hotline Network Protocol – Version 1.9
 
+> **License:** This document is not covered by this repository's MIT license. It is based on
+> Hotsprings Inc.'s Hotline 1.9 protocol documentation, licensed under the GPL. That documentation
+> names no version of the GPL; version 2 is in [LICENSE](LICENSE) in this folder.
+>
+> **Modified** by Jeff Halter, December 2026: added notes on Cancel Download, resource forks,
+> transfer sizes, and how Hotline Server 1.9 treats some fields.
+
 **Property of Hotsprings Inc.**
 Publicly licensed under the GPL
 
