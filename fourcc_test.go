@@ -52,7 +52,7 @@ func TestCodesRoundTrip(t *testing.T) {
 
 func TestFileTypeFromFilenameDefaultsToText(t *testing.T) {
 	for _, name := range []string{"", "README", "notes.unknown"} {
-		assert.Equal(t, FileType{TypeCode: "TEXT", CreatorCode: "TTXT"}, FileTypeFromFilename(name), name)
+		assert.Equal(t, FileType{TypeCode: "TEXT", CreatorCode: "ttxt"}, FileTypeFromFilename(name), name)
 	}
 	assert.Equal(t, FileType{TypeCode: "SIT!", CreatorCode: "SIT!"}, FileTypeFromFilename("a.SIT"))
 }

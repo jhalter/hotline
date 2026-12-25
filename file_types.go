@@ -11,10 +11,11 @@ type FileType struct {
 	CreatorCode FourCC
 }
 
-// defaultFileType is the type of a file whose name has no known extension: a text file.
+// defaultFileType is the type of a file whose name has no known extension: a text file of
+// SimpleText, whose creator code is ttxt in lower case. Classic Mac OS tells the two apart.
 var defaultFileType = FileType{
 	TypeCode:    "TEXT",
-	CreatorCode: "TTXT",
+	CreatorCode: "ttxt",
 }
 
 var fileTypes = map[string]FileType{
@@ -85,7 +86,7 @@ var friendlyCreatorNames = map[FourCC]string{
 }
 
 // FileTypeFromFilename returns the Mac file type for a file name's extension, or the type of a
-// text file, TEXT/TTXT, for a name without a known extension.
+// text file, TEXT/ttxt, for a name without a known extension.
 func FileTypeFromFilename(filename string) FileType {
 	fileExt := strings.ToLower(filepath.Ext(filename))
 	ft, ok := fileTypes[fileExt]
