@@ -519,9 +519,16 @@ func TestServeLogin_rejectsAnotherProtocol(t *testing.T) {
 func TestServeLogin_rejectsAnotherSubProtocol(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	defer func() { _ = clientConn.Close() }()
-	go func() { _, _ = clientConn.Write([]byte("TRTPXXXX\x00\x01\x00\x02")) }()
+	answer := make(chan []byte, 1)
+	go func() {
+		_, _ = clientConn.Write([]byte("TRTPXXXX\x00\x01\x00\x02"))
+		b := make([]byte, 8)
+		_, _ = io.ReadFull(clientConn, b)
+		answer <- b
+	}()
 	_, err := hotlinetest.ServeLogin(serverConn)
 	require.ErrorIs(t, err, hotline.ErrInvalidHandshake)
+	assert.Equal(t, []byte("TRTP\x00\x00\x00\x01"), <-answer, "refused with error code 1")
 }
 
 // A Send whose ctx ends while another write holds the connection gives up without waiting for

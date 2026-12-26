@@ -19,7 +19,7 @@ func TestTranType_String(t *testing.T) {
 func TestTransaction_Field(t *testing.T) {
 	tran := NewTransaction(TranChatSend, NewField(FieldData, []byte("a")), NewField(FieldData, []byte("b")))
 
-	assert.Equal(t, []byte("a"), tran.Field(FieldData).Data, "first field of the type")
+	assert.Equal(t, []byte("b"), tran.Field(FieldData).Data, "last field of the type")
 
 	missing := tran.Field(FieldUserName)
 	require.NotNil(t, missing)
@@ -27,7 +27,7 @@ func TestTransaction_Field(t *testing.T) {
 
 	// The result is a copy: changing it leaves the transaction alone.
 	tran.Field(FieldData).Type = FieldUserName
-	assert.Equal(t, FieldData, tran.Fields[0].Type)
+	assert.Equal(t, FieldData, tran.Fields[1].Type)
 }
 
 func TestTransaction_MarshalBinaryDerivesSizes(t *testing.T) {

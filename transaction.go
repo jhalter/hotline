@@ -176,7 +176,9 @@ func (t *Transaction) UnmarshalBinary(p []byte) error {
 	}
 
 	// p[0] is a reserved flags byte, and p[16:20] repeats the total size.
-	t.IsReply = p[1] == 1
+	// Any value but 0 marks a reply: Hotline Server 1.9.1 takes no transaction for a request
+	// whose flag is set, whatever its value.
+	t.IsReply = p[1] != 0
 	t.Type = TranType(binary.BigEndian.Uint16(p[2:4]))
 	t.ID = binary.BigEndian.Uint32(p[4:8])
 	t.ErrorCode = binary.BigEndian.Uint32(p[8:12])
@@ -313,7 +315,8 @@ func (t Transaction) MarshalBinary() ([]byte, error) {
 // Field returns the first field of type id. If the transaction has none, it returns an empty
 // field, so the result can be used without a nil check.
 func (t *Transaction) Field(id FieldType) *Field {
-	for i := range t.Fields {
+	// When a field comes more than once, the last one counts, as on Hotline Server 1.9.1.
+	for i := len(t.Fields) - 1; i >= 0; i-- {
 		if t.Fields[i].Type == id {
 			f := t.Fields[i]
 			return &f

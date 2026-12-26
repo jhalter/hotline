@@ -50,6 +50,12 @@ func (h *handshake) Valid() bool {
 	return h.Protocol == trtp && h.SubProtocol == hotl
 }
 
+// supported reports whether a handshake for the protocol TRTP is one a server goes on with: for
+// the sub-protocol HOTL, version 1, and a sub-version of 2 or more.
+func (h *handshake) supported() bool {
+	return h.SubProtocol == hotl && h.Version == [2]byte{0, 1} && binary.BigEndian.Uint16(h.SubVersion[:]) >= 2
+}
+
 var (
 	// trtp represents the Protocol Type "TRTP" in hex
 	trtp = [4]byte{0x54, 0x52, 0x54, 0x50}
@@ -60,16 +66,25 @@ var (
 	// handshakeResponse represents the server's response after a successful handshake
 	// Response with "TRTP" and no error code
 	handshakeResponse = [8]byte{0x54, 0x52, 0x54, 0x50, 0x00, 0x00, 0x00, 0x00}
+
+	// handshakeRefusal is the server's response to a handshake it does not go on with: "TRTP"
+	// and error code 1.
+	handshakeRefusal = [8]byte{0x54, 0x52, 0x54, 0x50, 0x00, 0x00, 0x00, 0x01}
 )
 
 const handshakeSize = 12
 
 // ErrInvalidHandshake is returned by AcceptHandshake when the client's handshake does not name the
-// protocol TRTP and the sub-protocol HOTL.
+// protocol TRTP and the sub-protocol HOTL, or names a version that is not supported.
 var ErrInvalidHandshake = errors.New("invalid protocol or sub-protocol in handshake")
 
 // AcceptHandshake performs the server side of the session handshake: it reads the client's
 // handshake from rw and replies to it. A client sends ClientHandshake and expects ServerHandshake.
+//
+// As Hotline Server 1.9.1 does, it leaves a handshake for another protocol than TRTP unanswered,
+// and answers one for TRTP that it does not go on with (another sub-protocol than HOTL, a version
+// other than 1, or a sub-version below 2) with error code 1. Either way it returns
+// ErrInvalidHandshake, and the caller should close the connection.
 func AcceptHandshake(rw io.ReadWriter) error {
 	var h handshake
 
@@ -82,7 +97,13 @@ func AcceptHandshake(rw io.ReadWriter) error {
 	if err := h.UnmarshalBinary(payload[:]); err != nil {
 		return err
 	}
-	if !h.Valid() {
+	if h.Protocol != trtp {
+		return ErrInvalidHandshake
+	}
+	if !h.supported() {
+		if _, err := rw.Write(handshakeRefusal[:]); err != nil {
+			return fmt.Errorf("refuse handshake: %w", err)
+		}
 		return ErrInvalidHandshake
 	}
 
