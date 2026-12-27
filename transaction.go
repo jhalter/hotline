@@ -192,9 +192,12 @@ const tranHeaderLen = 20 // fixed length of transaction fields before the variab
 // TransactionFramingError describes a malformed transaction frame. It holds only lengths, never
 // the frame's contents, so it is safe to log.
 type TransactionFramingError struct {
-	Reason   string // "truncated_transaction" or "invalid_transaction_size"
-	Buffered int    // Bytes available when the frame was rejected
-	Expected int64  // Bytes the frame needed
+	// Reason is "truncated_transaction" or "invalid_transaction_size", or from a
+	// TransactionAssembler also "empty_transaction_part", "transaction_too_large" or
+	// "too_many_unfinished_transactions".
+	Reason   string
+	Buffered int   // Bytes available when the frame was rejected
+	Expected int64 // Bytes the frame needed
 }
 
 // Error describes the frame's problem and its lengths.
@@ -215,6 +218,9 @@ func (e *TransactionFramingError) Unwrap() error {
 // UnmarshalBinary. It returns a *TransactionFramingError for a frame with an invalid size or one
 // cut short by the end of the stream. It sets no size limit of its own: the scanner's buffer
 // bounds a transaction, or use ReadTransaction, which allows up to MaxTransactionSize.
+//
+// It frames by the total size alone, so it takes a transaction sent in parts for one followed
+// by garbage. Use a TransactionAssembler's Split to read those as Hotline Server 1.9.1 does.
 func TransactionScanner(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	// The bytes that contain the size of a transaction are from 12:16, so we need at least 16 bytes
 	if len(data) < 16 {
@@ -249,40 +255,16 @@ const minFieldLen = 4
 // thousands of files is a few MiB) and keeps a hostile size field from forcing a huge allocation.
 const MaxTransactionSize = 16 << 20
 
-// ReadTransaction reads the next whole transaction from r and decodes it. Unlike a
-// bufio.Scanner using TransactionScanner, it has no buffer limit below MaxTransactionSize. It
-// returns io.EOF only if r ends before the transaction starts.
+// ReadTransaction reads the next whole transaction from r and decodes it, putting it together
+// if it comes in parts. Unlike a bufio.Scanner using TransactionScanner, it has no buffer limit
+// below MaxTransactionSize. It returns io.EOF only if r ends before the transaction starts.
 //
-// It allocates the whole transaction, up to MaxTransactionSize, once the header is read: a
-// server reading from untrusted clients may want a lower limit of its own.
+// It allocates up to MaxTransactionSize as the transaction arrives: a server reading from
+// untrusted clients may want a lower limit of its own. A stream on which other transactions
+// come between the parts of one needs a TransactionAssembler of its own, which remembers the
+// unfinished ones from one Read to the next.
 func ReadTransaction(r io.Reader) (*Transaction, error) {
-	header := make([]byte, tranHeaderLen)
-	if _, err := io.ReadFull(r, header); err != nil {
-		return nil, err
-	}
-
-	bodySize := binary.BigEndian.Uint32(header[12:16])
-	if bodySize < 2 {
-		return nil, fmt.Errorf("transaction body of %d bytes is too small for its field count", bodySize)
-	}
-	if bodySize > MaxTransactionSize {
-		return nil, fmt.Errorf("transaction body of %d bytes exceeds the %d byte limit", bodySize, MaxTransactionSize)
-	}
-
-	raw := make([]byte, tranHeaderLen+int(bodySize))
-	copy(raw, header)
-	if _, err := io.ReadFull(r, raw[tranHeaderLen:]); err != nil {
-		if errors.Is(err, io.EOF) {
-			err = io.ErrUnexpectedEOF
-		}
-		return nil, err
-	}
-
-	var t Transaction
-	if err := t.UnmarshalBinary(raw); err != nil {
-		return nil, err
-	}
-	return &t, nil
+	return new(TransactionAssembler).Read(r)
 }
 
 // MarshalBinary encodes the transaction, computing its size and field count from its fields. It

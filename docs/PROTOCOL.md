@@ -97,6 +97,11 @@ After the initial handshake, client and server communicate over the connection b
 | Total size  | 4    |        | Total data size for the transaction (all parts)                             |
 | Data size   | 4    |        | Size of data in this transaction part (allows splitting large transactions) |
 
+A transaction whose data size is smaller than its total size continues in further parts. Each part is a header
+of its own followed by its data. Hotline Server 1.9.1 joins the parts that carry the same ID, takes the type, flags
+and total size from the last part's header, and acts once the parts hold at least the total size. It accepts other
+transactions between the parts of one, and hangs up on a part whose data size is 0.
+
 ### Parameter List Header
 
 | Description          | Size | Data | Note                                          |

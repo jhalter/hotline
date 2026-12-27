@@ -56,7 +56,8 @@ type Config struct {
 // calling Serve: transactions the server sent during login are dispatched when Serve starts.
 type Client struct {
 	conn       net.Conn
-	r          *bufio.Reader // reads conn; used only by NewClient and then Serve
+	r          *bufio.Reader        // reads conn; used only by NewClient and then Serve
+	parts      TransactionAssembler // joins what r brings in parts; used as r is
 	logger     *slog.Logger
 	loginReply *Transaction
 	early      []*Transaction // transactions received during login, for Serve to dispatch
@@ -200,7 +201,7 @@ func (c *Client) login(cfg Config) error {
 	}
 
 	for {
-		t, err := ReadTransaction(c.r)
+		t, err := c.parts.Read(c.r)
 		if err != nil {
 			return fmt.Errorf("read login reply: %w", err)
 		}
@@ -571,7 +572,7 @@ func (c *Client) Serve(ctx context.Context) error {
 		c.dispatch(ctx, t)
 	}
 	for {
-		t, err := ReadTransaction(c.r)
+		t, err := c.parts.Read(c.r)
 		if err != nil {
 			if ctx.Err() != nil {
 				return context.Cause(ctx)

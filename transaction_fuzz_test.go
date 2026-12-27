@@ -45,6 +45,42 @@ func FuzzTransactionScanner(f *testing.F) {
 	})
 }
 
+// FuzzTransactionAssembler feeds a stream of untrusted parts to an assembler's split func: it
+// must never panic or advance past its input, must hold no more than its limit, and must only
+// produce tokens the Transaction decoder can consume without panicking.
+func FuzzTransactionAssembler(f *testing.F) {
+	twoParts := append(append([]byte{}, sampleTransactionBytes[:20]...), sampleTransactionBytes[20:24]...)
+	twoParts[19] = 4 // the first part holds four of the nine bytes
+	second := append(append([]byte{}, sampleTransactionBytes[:20]...), sampleTransactionBytes[24:]...)
+	second[19] = 5
+	f.Add(sampleTransactionBytes)
+	f.Add(append(twoParts, second...))
+	f.Add(append(append([]byte{}, twoParts...), sampleTransactionBytes...))
+	f.Add(bytes.Repeat([]byte{0xff}, 64))
+	f.Add(bytes.Repeat(twoParts, 20))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		a := &TransactionAssembler{MaxSize: 256}
+		for len(data) > 0 {
+			advance, token, err := a.Split(data, true)
+			if err != nil {
+				return
+			}
+			if advance == 0 {
+				require.Nil(t, token, "no advance must produce no token")
+				return // nothing is left but an unfinished transaction's parts, all taken
+			}
+			require.LessOrEqual(t, advance, len(data), "split func advanced past its input")
+			require.LessOrEqual(t, a.held, 256, "assembler holds more than its limit")
+			require.LessOrEqual(t, len(a.unfinished), maxUnfinishedTransactions)
+			if token != nil {
+				_ = (&Transaction{}).UnmarshalBinary(token)
+			}
+			data = data[advance:]
+		}
+	})
+}
+
 // FuzzTransactionUnmarshal feeds raw untrusted bytes to the Transaction decoder. The size and
 // param-count fields come straight off the network, so decoding must error rather than panic.
 func FuzzTransactionUnmarshal(f *testing.F) {
