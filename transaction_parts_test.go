@@ -63,8 +63,7 @@ func texts(trans []Transaction) []string {
 	return s
 }
 
-// These follow what Hotline Server 1.9.1 does with the same bytes, as recorded by the suite
-// wire-parts of hotline-compatability-check.
+// These follow what Hotline Server 1.9.1 was measured doing with the same bytes.
 func TestTransactionAssembler(t *testing.T) {
 	body := testChatBody(t, "sent in parts of one transaction")
 	n := len(body)
