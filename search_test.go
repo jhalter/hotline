@@ -28,7 +28,7 @@ func TestCapabilityLogin(t *testing.T) {
 		client, server := net.Pipe()
 		login := make(chan *hotline.Transaction, 1)
 		go func() {
-			defer server.Close()
+			defer func() { _ = server.Close() }()
 			var fields []hotline.Field
 			if tc.reply != 0 {
 				fields = append(fields, tc.reply.Field())
@@ -209,11 +209,11 @@ func TestSearchScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	conn, server := net.Pipe()
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 	go func() { _, _ = hotlinetest.ServeLogin(server, hotline.CapabilityFileSearch.Field()) }()
 	client, err := hotline.NewClient(ctx, conn, hotline.Config{Capabilities: hotline.CapabilityFileSearch})
 	require.NoError(t, err)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	go func() { _ = client.Serve(ctx) }()
 	scope := hotline.FilePath{"A/B", "Docs"}
 	field := func(parent hotline.FilePath) hotline.Field {
