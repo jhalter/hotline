@@ -33,6 +33,41 @@ to check a partial data fork before resuming.
 `TransferHeader`, `FlattenedFileObject.TransferSize` and `ReceiveFile` retain their
 classic 32-bit semantics. The zero configuration sends the classic login.
 
+## File search
+
+The [File Search draft](https://github.com/fogWraith/Hotline/pull/11) uses provisional identifiers.
+For a server participating in the draft, add `hotline.CapabilityFileSearch` to
+`Config.Capabilities` before login. Combine it with `hotline.LargeFiles` to include files
+of 4 GiB or more. Once `Serve` is running and any server agreement is complete, check the
+negotiated capabilities before searching.
+
+```go
+func searchDocs(ctx context.Context, c *hotline.Client) error {
+	if !c.Capabilities().Has(hotline.CapabilityFileSearch) {
+		return errors.New("server did not confirm file search")
+	}
+	results, err := c.SearchFiles(ctx, hotline.FileSearch{
+		Query: []byte("readme"),
+		Path:  hotline.FilePath{"Docs"},
+	})
+	if err != nil {
+		return err
+	}
+	for _, hit := range results.Hits {
+		fmt.Printf("%q %q (%d)\n", hit.Parent, hit.Item.Name, hit.Size())
+	}
+	if results.Incomplete {
+		fmt.Println("Partial results. Try a narrower search.")
+	}
+	return nil
+}
+```
+
+Omit `Path` to search from the account's root. Encode the query like a name in a folder
+listing. Keep the parent components and name as separate values for later file requests.
+`Size()` returns bytes for a file or the visible child count for a folder. The
+[wire examples](testdata/file-search.json) include large files and a busy server reply.
+
 ## Examples
 
 ### Server
