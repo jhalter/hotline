@@ -33,6 +33,9 @@ var ErrTooManyPending = errors.New("hotline: too many requests await a reply")
 
 // Config is what a client tells the server when it logs in.
 type Config struct {
+	// Capabilities offers optional extensions. Zero leaves the login unchanged.
+	Capabilities Capabilities
+
 	// Login and Password are the account's credentials. Use GuestAccount and an empty password
 	// to log in as a guest.
 	Login    string
@@ -55,13 +58,14 @@ type Config struct {
 // Nothing is read from the server until Serve runs. Register handlers with HandleFunc before
 // calling Serve: transactions the server sent during login are dispatched when Serve starts.
 type Client struct {
-	conn       net.Conn
-	r          *bufio.Reader        // reads conn; used only by NewClient and then Serve
-	parts      TransactionAssembler // joins what r brings in parts; used as r is
-	logger     *slog.Logger
-	loginReply *Transaction
-	early      []*Transaction // transactions received during login, for Serve to dispatch
-	done       chan struct{}  // closed by Close
+	conn         net.Conn
+	r            *bufio.Reader        // reads conn; used only by NewClient and then Serve
+	parts        TransactionAssembler // joins what r brings in parts; used as r is
+	logger       *slog.Logger
+	loginReply   *Transaction
+	capabilities Capabilities
+	early        []*Transaction // transactions received during login, for Serve to dispatch
+	done         chan struct{}  // closed by Close
 
 	mu       sync.Mutex // guards the fields below
 	handlers map[TranType]ClientHandler
@@ -183,6 +187,9 @@ func (c *Client) login(cfg Config) error {
 		NewField(FieldUserPassword, Obfuscate([]byte(cfg.Password))),
 		NewField(FieldVersion, binary.BigEndian.AppendUint16(nil, loginVersion)),
 	)
+	if cfg.Capabilities != 0 {
+		req.Fields = append(req.Fields, cfg.Capabilities.Field())
+	}
 	// Hotline Server 1.9.1 takes a login with both a name and an icon other than 0 as that of a
 	// client from before 1.5, which never sends TranAgreed.
 	if cfg.Username != "" {
@@ -208,6 +215,7 @@ func (c *Client) login(cfg Config) error {
 		if t.IsReply && t.ID == req.ID {
 			t.Type = TranLogin
 			c.loginReply = t
+			c.capabilities = cfg.Capabilities & ParseCapabilities(t.Field(FieldCapabilities).Data)
 			return t.Err()
 		}
 		if len(c.early) == maxEarlyTransactions {
@@ -216,6 +224,9 @@ func (c *Client) login(cfg Config) error {
 		c.early = append(c.early, t)
 	}
 }
+
+// Capabilities returns the extensions both peers agreed to at login.
+func (c *Client) Capabilities() Capabilities { return c.capabilities }
 
 // LoginReply returns the server's reply to the login. Its fields can include the server's
 // version, name and banner. Do not modify it.

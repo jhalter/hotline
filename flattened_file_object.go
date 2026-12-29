@@ -265,6 +265,10 @@ func (ffo FlattenedFileObject) MarshalBinary() ([]byte, error) {
 // clients fill loosely. A fork count of 3 means a resource fork follows the data fork; any other,
 // that none does. Only the information fork's size is bounded.
 func (ffo *FlattenedFileObject) ReadFrom(r io.Reader) (int64, error) {
+	return ffo.readFrom(r, false)
+}
+
+func (ffo *FlattenedFileObject) readFrom(r io.Reader, large bool) (int64, error) {
 	cr := &countingReader{r: r}
 
 	var header [flatFileHeaderLen]byte
@@ -273,9 +277,15 @@ func (ffo *FlattenedFileObject) ReadFrom(r io.Reader) (int64, error) {
 	}
 	ffo.ForkCount = binary.BigEndian.Uint16(header[22:24])
 
+	if large && (string(header[:4]) != flatFileFormat || binary.BigEndian.Uint16(header[4:6]) != 1 || (ffo.ForkCount != 2 && ffo.ForkCount != 3)) {
+		return cr.n, errors.New("invalid large file header")
+	}
 	infoHeader, err := readForkHeader(cr)
 	if err != nil {
 		return cr.n, err
+	}
+	if large && (infoHeader.ForkType != ForkTypeINFO || infoHeader.CompressionType != 0) {
+		return cr.n, errors.New("invalid large information fork header")
 	}
 	if infoHeader.DataSize > infoForkMaxLen {
 		return cr.n, fmt.Errorf("flat file information fork size %d exceeds maximum %d", infoHeader.DataSize, infoForkMaxLen)
@@ -290,6 +300,9 @@ func (ffo *FlattenedFileObject) ReadFrom(r io.Reader) (int64, error) {
 
 	if ffo.DataHeader, err = readForkHeader(cr); err != nil {
 		return cr.n, err
+	}
+	if large && ffo.DataHeader.ForkType != ForkTypeDATA {
+		return cr.n, errors.New("invalid large data fork header")
 	}
 	return cr.n, nil
 }

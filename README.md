@@ -22,6 +22,17 @@ The `hotline` package depends only on the standard library. It contains no serve
 accounts, permissions, file storage, the checks a server applies to client-supplied file paths, and
 the session engine belong to the server built on it.
 
+## Large transfers
+
+To offer the [Large File extension](https://github.com/fogWraith/Hotline/blob/8c46c7ae48b802a79366255b19fecd63dcfe6ea5/Docs/Protocol/Capabilities-Large-File.md),
+set `Config.Capabilities` to `hotline.LargeFiles`. Check
+`client.Capabilities() & hotline.LargeFiles != 0` after login. Only then use the
+64-bit companion fields, `LargeDownloadHeader`, `LargeUploadHeader` and `ForkHeader.LargeSize`.
+Use `ReceiveLargeFile` to receive a negotiated flattened object and `UploadDigest`
+to check a partial data fork before resuming.
+`TransferHeader`, `FlattenedFileObject.TransferSize` and `ReceiveFile` retain their
+classic 32-bit semantics. The zero configuration sends the classic login.
+
 ## Examples
 
 ### Server

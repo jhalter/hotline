@@ -3,6 +3,7 @@ package hotline
 import (
 	"fmt"
 	"io"
+	"math"
 )
 
 // ForkWriters says where ReceiveFile writes each fork of a file. A nil writer discards its fork.
@@ -16,13 +17,45 @@ type ForkWriters struct {
 // ReceiveFile reads a flattened file object from r, as a client sends it when uploading, and
 // writes its forks to w.
 func ReceiveFile(r io.Reader, w ForkWriters) error {
+	return receiveFile(r, w, false, -1)
+}
+
+// ReceiveLargeFile streams one negotiated flattened object. wireSize is its
+// exact handshake length, or -1 for an item inside a folder, where the four
+// byte size is advisory and the fork headers alone delimit the object.
+func ReceiveLargeFile(r io.Reader, w ForkWriters, wireSize int64) error {
+	if wireSize < -1 {
+		return fmt.Errorf("invalid wire size %d", wireSize)
+	}
+	if wireSize >= 0 {
+		r = io.LimitReader(r, wireSize)
+	}
+	return receiveFile(r, w, true, wireSize)
+}
+
+func receiveFile(r io.Reader, w ForkWriters, large bool, wireSize int64) error {
 	data, rsrc, info := orDiscard(w.Data), orDiscard(w.Rsrc), orDiscard(w.Info)
 
 	var ffo FlattenedFileObject
-	if _, err := ffo.ReadFrom(r); err != nil {
+	n, err := ffo.readFrom(r, large)
+	if err != nil {
 		return fmt.Errorf("read flattened file object: %w", err)
 	}
 
+	dataSize := ffo.dataSize()
+	if large {
+		if ffo.ForkCount == 3 {
+			n += forkHeaderLen
+		}
+		if ffo.DataHeader.LargeSize() > uint64(math.MaxInt64-n) {
+			return fmt.Errorf("data fork too large")
+		}
+		dataSize = int64(ffo.DataHeader.LargeSize())
+		n += dataSize
+		if wireSize >= 0 && (n > wireSize || (ffo.ForkCount == 2 && n != wireSize)) {
+			return fmt.Errorf("data fork inconsistent with transfer length %d", wireSize)
+		}
+	}
 	// Write the information fork
 	infoBytes, err := ffo.Info.MarshalBinary()
 	if err != nil {
@@ -32,7 +65,7 @@ func ReceiveFile(r io.Reader, w ForkWriters) error {
 		return fmt.Errorf("write the information fork: %w", err)
 	}
 
-	if _, err = io.CopyN(data, r, ffo.dataSize()); err != nil {
+	if _, err = io.CopyN(data, r, dataSize); err != nil {
 		return fmt.Errorf("copy file data to partial file: %w", err)
 	}
 
@@ -41,7 +74,17 @@ func ReceiveFile(r io.Reader, w ForkWriters) error {
 			return fmt.Errorf("read resource fork header: %w", err)
 		}
 
-		if _, err = io.CopyN(rsrc, r, ffo.rsrcSize()); err != nil {
+		resourceSize := ffo.rsrcSize()
+		if large {
+			if ffo.ResourceHeader.ForkType != ForkTypeMACR || ffo.ResourceHeader.LargeSize() > uint64(math.MaxInt64-n) {
+				return fmt.Errorf("invalid large resource fork header")
+			}
+			resourceSize = int64(ffo.ResourceHeader.LargeSize())
+			if wireSize >= 0 && n+resourceSize != wireSize {
+				return fmt.Errorf("resource fork inconsistent with transfer length %d", wireSize)
+			}
+		}
+		if _, err = io.CopyN(rsrc, r, resourceSize); err != nil {
 			return fmt.Errorf("read resource fork: %w", err)
 		}
 	}
