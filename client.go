@@ -215,7 +215,7 @@ func (c *Client) login(cfg Config) error {
 		if t.IsReply && t.ID == req.ID {
 			t.Type = TranLogin
 			c.loginReply = t
-			c.capabilities = cfg.Capabilities & ParseCapabilities(t.Field(FieldCapabilities).Data)
+			c.capabilities = cfg.Capabilities & LoginCapabilities(t)
 			return t.Err()
 		}
 		if len(c.early) == maxEarlyTransactions {

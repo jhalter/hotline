@@ -83,6 +83,7 @@ type Transaction struct {
 }
 
 var tranTypeNames = map[TranType]string{
+	TranSearchFiles:        "Search files",
 	TranServerMsg:          "Server Message",
 	TranChatMsg:            "Receive chat",
 	TranNotifyChangeUser:   "User change",
