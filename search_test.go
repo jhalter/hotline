@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"testing"
@@ -107,13 +108,47 @@ func TestSearchVectors(t *testing.T) {
 	require.Equal(t, ^uint32(0), hits.Hits[0].Item.Size)
 	_, err = hotline.ParseFileSearchResults(&parsed)
 	require.Error(t, err)
-	r.ErrorCode = hotline.SearchBusy
-	r.Fields = []hotline.Field{hotline.NewField(hotline.FieldError, []byte("Busy"))}
+	r.ErrorCode = 1
+	r.Fields = []hotline.Field{hotline.NewField(hotline.FieldError, []byte("Busy")), hotline.SearchErrorField(hotline.SearchBusy)}
 	require.NoError(t, parsed.UnmarshalBinary(check("busy", r)))
 	_, err = hotline.ParseFileSearchResults(&parsed)
-	var failure *hotline.ReplyError
+	var failure *hotline.FileSearchError
 	require.ErrorAs(t, err, &failure)
-	require.Equal(t, hotline.SearchBusy, failure.Code)
+	require.Equal(t, hotline.SearchBusy, failure.Reason)
+	var header *hotline.ReplyError
+	require.ErrorAs(t, err, &header)
+	require.Equal(t, uint32(1), header.Code)
+	require.Equal(t, "Busy", header.Text)
+}
+
+func TestFileSearchFailures(t *testing.T) {
+	message := hotline.NewField(hotline.FieldError, []byte("Busy"))
+	reply := hotline.Transaction{ErrorCode: 4, Fields: []hotline.Field{message}}
+	for _, reason := range []uint16{0, 1, 2, 3, 4, 5, 99} {
+		// The same header and text must never imply Busy.
+		if reason != 0 {
+			reply.Fields = []hotline.Field{message, hotline.SearchErrorField(reason)}
+		}
+		_, err := hotline.ParseFileSearchResults(&reply)
+		var failure *hotline.FileSearchError
+		require.ErrorAs(t, err, &failure)
+		if reason == 0 || reason == 99 {
+			require.Equal(t, hotline.SearchFailed, failure.Reason)
+		} else {
+			require.Equal(t, reason, failure.Reason)
+		}
+	}
+	code := hotline.SearchErrorField(hotline.SearchBusy)
+	for _, fields := range [][]hotline.Field{
+		{code}, {message, message}, {message, code, code}, {message, hotline.SearchStatus(false)},
+		{message, hotline.NewField(hotline.FieldFileSearchError, []byte{0, 0, 0, 4})},
+	} {
+		reply.Fields = fields
+		_, err := hotline.ParseFileSearchResults(&reply)
+		require.Error(t, err)
+		var failure *hotline.FileSearchError
+		require.False(t, errors.As(err, &failure))
+	}
 }
 
 func TestMalformedSearch(t *testing.T) {
@@ -252,21 +287,25 @@ func TestSearchScope(t *testing.T) {
 }
 
 func TestSearchEntryMetadata(t *testing.T) {
-	folder := hotline.FileSearchHit{Item: hotline.FileNameWithInfo{Type: "fldr", Name: []byte("Docs")}}
+	folder := hotline.FileSearchHit{Item: hotline.FileNameWithInfo{Type: "fldr", Creator: "MACS", Name: []byte("Docs")}}
 	good, err := folder.Field()
 	require.NoError(t, err)
-	for _, offset := range []int{4, 12} {
-		fields, err := hotline.UnmarshalFields(good.Data)
-		require.NoError(t, err)
-		fields[1].Data[offset] = 1
+	fields, err := hotline.UnmarshalFields(good.Data)
+	require.NoError(t, err)
+	require.Equal(t, make([]byte, 4), fields[1].Data[4:8])
+	decode := func() (hotline.FileSearchResults, error) {
 		b, err := hotline.MarshalFields(fields)
 		require.NoError(t, err)
 		reply := hotline.Transaction{Fields: []hotline.Field{hotline.SearchStatus(false), good, hotline.NewField(hotline.FieldFileSearchResult, b)}}
-		results, err := hotline.ParseFileSearchResults(&reply)
-		require.Error(t, err)
-		require.Zero(t, results)
+		return hotline.ParseFileSearchResults(&reply)
 	}
-	folder.Item.Creator = "TEXT"
-	_, err = folder.Field()
+	copy(fields[1].Data[4:8], "MACS")
+	results, err := decode()
+	require.NoError(t, err)
+	require.Len(t, results.Hits, 2)
+	require.Equal(t, folder.Item.Type, results.Hits[1].Item.Type)
+	fields[1].Data[12] = 1
+	results, err = decode()
 	require.Error(t, err)
+	require.Zero(t, results)
 }

@@ -35,8 +35,7 @@ classic 32-bit semantics. The zero configuration sends the classic login.
 
 ## File search
 
-The [File Search draft](https://github.com/fogWraith/Hotline/pull/11) uses provisional identifiers.
-For a server participating in the draft, add `hotline.CapabilityFileSearch` to
+To offer the [File Search draft](https://github.com/fogWraith/Hotline/pull/11), add `hotline.CapabilityFileSearch` to
 `Config.Capabilities` before login. Combine it with `hotline.LargeFiles` to include files
 of 4 GiB or more. Once `Serve` is running and any server agreement is complete, check the
 negotiated capabilities before searching.
@@ -65,7 +64,10 @@ func searchDocs(ctx context.Context, c *hotline.Client) error {
 
 Omit `Path` to search from the account's root. Encode the query like a name in a folder
 listing. Keep the parent components and name as separate values for later file requests.
-`Size()` returns bytes for a file or the visible child count for a folder. The
+`Size()` returns bytes for a file or the visible child count for a folder. On failure, use
+`errors.As` to obtain a `*hotline.FileSearchError`. Its `Reason` comes from field 1073.
+Only `hotline.SearchBusy` suggests retrying later. The wrapped `*hotline.ReplyError`
+preserves the header code and the server's display text. The
 [wire examples](testdata/file-search.json) include large files and a busy server reply.
 
 ## Examples

@@ -11,22 +11,64 @@ import (
 	"strings"
 )
 
-// Provisional assignments for the File Search draft.
+// Identifiers reserved for the File Search draft.
 const (
 	CapabilityFileSearch  Capabilities = 1 << 21
 	TranSearchFiles       TranType     = 1030
 	FieldFileSearchResult FieldType    = 0x0430
+	FieldFileSearchError  FieldType    = 0x0431
 )
 
-// Search Files reply codes. Other transaction types may use these numbers
-// differently. A client should treat unknown nonzero codes as SearchFailed.
+// Reasons carried by FieldFileSearchError on a failed Search Files reply.
 const (
-	SearchFailed            uint32 = 1
-	SearchInvalidRequest    uint32 = 2
-	SearchFolderUnavailable uint32 = 3
-	SearchBusy              uint32 = 4
-	SearchDeclined          uint32 = 5
+	SearchFailed            uint16 = 1
+	SearchInvalidRequest    uint16 = 2
+	SearchFolderUnavailable uint16 = 3
+	SearchBusy              uint16 = 4
+	SearchDeclined          uint16 = 5
 )
+
+// FileSearchError preserves the server's header code and display text.
+// Use Reason to decide whether to retry. Missing or unknown reasons mean SearchFailed.
+type FileSearchError struct {
+	*ReplyError
+	Reason uint16
+}
+
+func (e *FileSearchError) Unwrap() error { return e.ReplyError }
+
+// SearchErrorField encodes a reason alongside FieldError in a failed reply.
+func SearchErrorField(reason uint16) Field {
+	return Field{Type: FieldFileSearchError, Data: binary.BigEndian.AppendUint16(nil, reason)}
+}
+
+func parseSearchError(t *Transaction) error {
+	reason := SearchFailed
+	var message, code bool
+	for _, f := range t.Fields {
+		switch f.Type {
+		case FieldError:
+			if message {
+				return errors.New("duplicate search error message")
+			}
+			message = true
+		case FieldFileSearchError:
+			if code || len(f.Data) != 2 {
+				return errors.New("invalid search error reason")
+			}
+			code = true
+			if n := binary.BigEndian.Uint16(f.Data); n >= SearchFailed && n <= SearchDeclined {
+				reason = n
+			}
+		case FieldOptions, FieldFileSearchResult:
+			return errors.New("results in failed search")
+		}
+	}
+	if !message {
+		return errors.New("missing search error message")
+	}
+	return &FileSearchError{ReplyError: &ReplyError{Code: t.ErrorCode, Text: string(t.Field(FieldError).Data)}, Reason: reason}
+}
 
 func (m Capabilities) Has(bits Capabilities) bool { return m&bits == bits }
 
@@ -152,8 +194,8 @@ func (h FileSearchHit) Field() (Field, error) {
 	if !validSearchName(h.Item.Name) {
 		return Field{}, errors.New("invalid item name")
 	}
-	if h.Item.Type == "fldr" && h.Item.Creator != "" && h.Item.Creator != "\x00\x00\x00\x00" {
-		return Field{}, errors.New("invalid folder creator")
+	if h.Item.Type == "fldr" {
+		h.Item.Creator = ""
 	}
 	p, err := h.Parent.MarshalBinary()
 	if err != nil {
@@ -222,7 +264,7 @@ func parseSearchHit(b []byte, large bool) (FileSearchHit, error) {
 			if err != nil {
 				return h, err
 			}
-			if binary.BigEndian.Uint32(f.Data[12:16]) != 0 || (h.Item.Type == "fldr" && h.Item.Creator != "\x00\x00\x00\x00") {
+			if binary.BigEndian.Uint32(f.Data[12:16]) != 0 {
 				return h, errors.New("invalid search entry metadata")
 			}
 			if !validSearchName(h.Item.Name) || len(h.Item.Name)+fileNameWithInfoHeaderLen != len(f.Data) {
@@ -260,8 +302,8 @@ func ParseFileSearchResults(t *Transaction) (FileSearchResults, error) {
 // the negotiated session, including the 64-bit size on each file.
 func ParseFileSearchResultsWithCapabilities(t *Transaction, caps Capabilities) (FileSearchResults, error) {
 	var r FileSearchResults
-	if err := t.Err(); err != nil {
-		return r, err
+	if t.ErrorCode != 0 {
+		return r, parseSearchError(t)
 	}
 	if len(t.Fields) > math.MaxUint16 {
 		return r, errors.New("too many search fields")
@@ -269,6 +311,8 @@ func ParseFileSearchResultsWithCapabilities(t *Transaction, caps Capabilities) (
 	status := false
 	for _, f := range t.Fields {
 		switch f.Type {
+		case FieldFileSearchError:
+			return FileSearchResults{}, errors.New("error reason in successful search")
 		case FieldOptions:
 			flags, err := f.DecodeUint32()
 			if status || err != nil {
@@ -294,6 +338,7 @@ func ParseFileSearchResultsWithCapabilities(t *Transaction, caps Capabilities) (
 }
 
 // SearchFiles requires an agreed session and a running Serve loop, like Do.
+// A server refusal returns a *FileSearchError wrapping the original *ReplyError.
 func (c *Client) SearchFiles(ctx context.Context, s FileSearch) (FileSearchResults, error) {
 	if !c.capabilities.Has(CapabilityFileSearch) {
 		return FileSearchResults{}, errors.New("file search was not negotiated")
@@ -303,7 +348,8 @@ func (c *Client) SearchFiles(ctx context.Context, s FileSearch) (FileSearchResul
 		return FileSearchResults{}, err
 	}
 	reply, err := c.Do(ctx, t)
-	if err != nil {
+	// Do returns the reply even on server errors. Decode its search-specific fields below.
+	if reply == nil {
 		return FileSearchResults{}, err
 	}
 	if reply.Type != 0 {
