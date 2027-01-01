@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,20 +46,22 @@ func TestClient_HandleFunc_rejectsNil(t *testing.T) {
 	assert.True(t, called, "the original handler remains registered")
 }
 
-type writeDeadlineConn struct {
+type testWriteConn struct {
 	net.Conn
 	fail    func(time.Time) error
 	started chan struct{}
 }
 
-func (c writeDeadlineConn) SetWriteDeadline(deadline time.Time) error {
-	if err := c.fail(deadline); err != nil {
-		return err
+func (c testWriteConn) SetWriteDeadline(deadline time.Time) error {
+	if c.fail != nil {
+		if err := c.fail(deadline); err != nil {
+			return err
+		}
 	}
 	return c.Conn.SetWriteDeadline(deadline)
 }
 
-func (c writeDeadlineConn) Write(b []byte) (int, error) {
+func (c testWriteConn) Write(b []byte) (int, error) {
 	if c.started != nil {
 		close(c.started)
 	}
@@ -73,7 +76,7 @@ func TestClient_writeDeadlineErrors(t *testing.T) {
 	t.Run("setup fails before writing", func(t *testing.T) {
 		c := discardClient(t)
 		started := make(chan struct{})
-		c.conn = writeDeadlineConn{Conn: c.conn, fail: reject, started: started}
+		c.conn = testWriteConn{Conn: c.conn, fail: reject, started: started}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		_, err := c.Do(ctx, req)
@@ -91,7 +94,7 @@ func TestClient_writeDeadlineErrors(t *testing.T) {
 		conn, peer := net.Pipe()
 		t.Cleanup(func() { _ = peer.Close() })
 		started := make(chan struct{})
-		c := clientWithConn(t, writeDeadlineConn{Conn: conn, fail: reject, started: started})
+		c := clientWithConn(t, testWriteConn{Conn: conn, fail: reject, started: started})
 		ctx, cancel := context.WithCancelCause(t.Context())
 		defer cancel(nil)
 		done := make(chan error, 1)
@@ -114,7 +117,7 @@ func TestClient_writeDeadlineErrors(t *testing.T) {
 
 	t.Run("a failed reset closes the client", func(t *testing.T) {
 		c := discardClient(t)
-		c.conn = writeDeadlineConn{Conn: c.conn, fail: func(deadline time.Time) error {
+		c.conn = testWriteConn{Conn: c.conn, fail: func(deadline time.Time) error {
 			if deadline.IsZero() {
 				return deadlineErr
 			}
@@ -161,24 +164,48 @@ func outstanding(c *Client) int {
 	return c.outstanding()
 }
 
-// abandonedDo sends a Do with ID id that gives up before any reply comes.
-func abandonedDo(t *testing.T, c *Client, id uint32) {
+// pendingDo returns once Do has written its request and is waiting for a reply.
+func pendingDo(ctx context.Context, t *testing.T, c *Client, id uint32) <-chan error {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	gaveUp := make(chan error, 1)
+	started := make(chan struct{})
+	conn := c.conn
+	c.conn = testWriteConn{Conn: conn, started: started}
+	done := make(chan error, 1)
 	go func() {
 		_, err := c.Do(ctx, Transaction{Type: TranGetMsgs, ID: id})
-		gaveUp <- err
+		done <- err
 	}()
-	require.Eventually(t, func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		_, waiting := c.waiters[id]
-		return waiting
-	}, 5*time.Second, time.Millisecond)
-	time.Sleep(10 * time.Millisecond) // let the write finish: the pipe's reader discards it
-	cancel()
-	require.ErrorIs(t, <-gaveUp, context.Canceled)
+
+	// Write runs with the slot held. Take it after Write starts to wait for
+	// the request's bookkeeping to finish before restoring the connection.
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("Do returned before writing: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Do did not start writing")
+	}
+	c.writeSem <- struct{}{}
+	c.conn = conn
+	<-c.writeSem
+	return done
+}
+
+// Client.write evaluates ctx.Done when it enters the select for the write
+// slot. Each caller gets its own signal so both waits can be observed.
+type writeWaitContext struct {
+	context.Context
+	notify func()
+}
+
+func (c writeWaitContext) Done() <-chan struct{} {
+	c.notify()
+	return c.Context.Done()
+}
+
+func observeWriteWait(ctx context.Context) (context.Context, <-chan struct{}) {
+	waiting := make(chan struct{})
+	return writeWaitContext{ctx, sync.OnceFunc(func() { close(waiting) })}, waiting
 }
 
 // Past MaxPending requests awaiting a reply, Send and Do refuse more with ErrTooManyPending, and
@@ -211,7 +238,11 @@ func TestClient_limitsPendingRequests(t *testing.T) {
 // reply answers no request.
 func TestClient_abandonedDoFreesItsPlace(t *testing.T) {
 	c := discardClient(t)
-	abandonedDo(t, c, 77)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := pendingDo(ctx, t, c, 77)
+	require.Equal(t, 1, outstanding(c))
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
 	assert.Equal(t, 0, outstanding(c))
 	assert.ErrorIs(t, c.Send(t.Context(), Transaction{Type: TranGetMsgs, ID: 77}), ErrIDUsed)
 }
@@ -246,23 +277,19 @@ func TestClient_mixedCancellationKeepsEveryRequest(t *testing.T) {
 	c.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(t.Context())
-	doGaveUp := make(chan error, 1)
-	go func() {
-		_, err := c.Do(ctx, Transaction{Type: TranGetMsgs, ID: 999_999})
-		doGaveUp <- err
-	}()
-	require.Eventually(t, func() bool { return outstanding(c) == MaxPending }, 5*time.Second, time.Millisecond)
-	time.Sleep(10 * time.Millisecond) // let the Do's write finish
+	doGaveUp := pendingDo(ctx, t, c, 999_999)
+	require.Equal(t, MaxPending, outstanding(c))
 
 	c.writeSem <- struct{}{} // a write is under way
 	sendCtx, cancelSend := context.WithCancel(t.Context())
+	sendCtx, waiting := observeWriteWait(sendCtx)
 	sent := make(chan error, 1)
 	go func() { sent <- c.Send(sendCtx, NewTransaction(TranGetMsgs)) }()
-	time.Sleep(10 * time.Millisecond)
+	<-waiting
 	cancel()
 	require.ErrorIs(t, <-doGaveUp, context.Canceled)
 	cancelSend()
-	require.Error(t, <-sent)
+	require.ErrorIs(t, <-sent, context.Canceled)
 	<-c.writeSem
 
 	assert.Equal(t, MaxPending-1, outstanding(c), "the Do that gave up no longer counts")
@@ -302,10 +329,13 @@ func TestClient_requestsAreRecordedOnlyWhenWritten(t *testing.T) {
 
 	c.writeSem <- struct{}{} // another write is under way
 	ctx, cancel := context.WithCancel(t.Context())
+	sendCtx, sendWaiting := observeWriteWait(ctx)
+	doCtx, doWaiting := observeWriteWait(ctx)
 	sent := make(chan error, 2)
-	go func() { sent <- c.Send(ctx, NewTransaction(TranGetMsgs)) }()
-	go func() { _, err := c.Do(ctx, NewTransaction(TranGetMsgs)); sent <- err }()
-	time.Sleep(20 * time.Millisecond)
+	go func() { sent <- c.Send(sendCtx, NewTransaction(TranGetMsgs)) }()
+	go func() { _, err := c.Do(doCtx, NewTransaction(TranGetMsgs)); sent <- err }()
+	<-sendWaiting
+	<-doWaiting
 
 	assert.Equal(t, 1, pendingCount(c), "a Send waiting to write is not pending")
 	c.mu.Lock()

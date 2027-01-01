@@ -537,7 +537,11 @@ func TestClient_Send_contextEndsWaitingForAnotherWrite(t *testing.T) {
 
 	first := make(chan error, 1)
 	go func() { first <- c.Send(t.Context(), hotline.NewTransaction(hotline.TranGetMsgs)) }()
-	time.Sleep(20 * time.Millisecond) // let the first write take the connection
+	// Reading one byte proves the first Send holds the write slot. The pipe
+	// keeps it blocked until we read the rest of the transaction below.
+	var firstByte [1]byte
+	_, err := io.ReadFull(server, firstByte[:])
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
@@ -545,7 +549,7 @@ func TestClient_Send_contextEndsWaitingForAnotherWrite(t *testing.T) {
 	go func() { second <- c.Send(ctx, hotline.NewTransaction(hotline.TranChatSend)) }()
 	require.ErrorIs(t, wait(t, second), context.DeadlineExceeded)
 
-	assert.Equal(t, hotline.TranGetMsgs, read(t, server).Type)
+	assert.Equal(t, hotline.TranGetMsgs, read(t, io.MultiReader(bytes.NewReader(firstByte[:]), server)).Type)
 	require.NoError(t, wait(t, first))
 	go func() { _ = c.Send(t.Context(), hotline.NewTransaction(hotline.TranGetUserNameList)) }()
 	assert.Equal(t, hotline.TranGetUserNameList, read(t, server).Type, "the client is still open")
