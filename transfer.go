@@ -1,6 +1,7 @@
 package hotline
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -48,7 +49,7 @@ func receiveFile(r io.Reader, w ForkWriters, large bool, wireSize int64) error {
 			n += forkHeaderLen
 		}
 		if ffo.DataHeader.LargeSize() > uint64(math.MaxInt64-n) {
-			return fmt.Errorf("data fork too large")
+			return errors.New("data fork too large")
 		}
 		dataSize = int64(ffo.DataHeader.LargeSize())
 		n += dataSize
@@ -56,7 +57,6 @@ func receiveFile(r io.Reader, w ForkWriters, large bool, wireSize int64) error {
 			return fmt.Errorf("data fork inconsistent with transfer length %d", wireSize)
 		}
 	}
-	// Write the information fork
 	infoBytes, err := ffo.Info.MarshalBinary()
 	if err != nil {
 		return fmt.Errorf("encode the information fork: %w", err)
@@ -77,7 +77,7 @@ func receiveFile(r io.Reader, w ForkWriters, large bool, wireSize int64) error {
 		resourceSize := ffo.rsrcSize()
 		if large {
 			if ffo.ResourceHeader.ForkType != ForkTypeMACR || ffo.ResourceHeader.LargeSize() > uint64(math.MaxInt64-n) {
-				return fmt.Errorf("invalid large resource fork header")
+				return errors.New("invalid large resource fork header")
 			}
 			resourceSize = int64(ffo.ResourceHeader.LargeSize())
 			if wireSize >= 0 && n+resourceSize != wireSize {

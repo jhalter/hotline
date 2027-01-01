@@ -2,6 +2,7 @@ package hotline_test
 
 import (
 	"context"
+	"encoding"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -59,7 +60,7 @@ func TestSearchVectors(t *testing.T) {
 	require.NoError(t, err)
 	vectors := map[string]string{}
 	require.NoError(t, json.Unmarshal(raw, &vectors))
-	check := func(key string, v interface{ MarshalBinary() ([]byte, error) }) []byte {
+	check := func(key string, v encoding.BinaryMarshaler) []byte {
 		b, err := v.MarshalBinary()
 		require.NoError(t, err)
 		require.Equal(t, vectors[key], hex.EncodeToString(b))

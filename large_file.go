@@ -2,7 +2,7 @@ package hotline
 
 import (
 	"encoding/binary"
-	"fmt"
+	"errors"
 	"math"
 )
 
@@ -65,12 +65,12 @@ func (ffo *FlattenedFileObject) LargeTransferSize() (uint64, error) {
 	if ffo.ForkCount == 3 {
 		size += forkHeaderLen
 		if ffo.ResourceHeader.LargeSize() > math.MaxInt64-size {
-			return 0, fmt.Errorf("resource fork exceeds transfer limit")
+			return 0, errors.New("resource fork exceeds transfer limit")
 		}
 		size += ffo.ResourceHeader.LargeSize()
 	}
 	if ffo.DataHeader.LargeSize() > math.MaxInt64-size {
-		return 0, fmt.Errorf("data fork exceeds transfer limit")
+		return 0, errors.New("data fork exceeds transfer limit")
 	}
 	return size + ffo.DataHeader.LargeSize(), nil
 }

@@ -44,8 +44,7 @@ func pipeClient(t *testing.T, cfg hotline.Config, fields ...hotline.Field) (*hot
 }
 
 // serve runs c.Serve in the background and returns a channel that receives its result.
-func serve(t *testing.T, c *hotline.Client, ctx context.Context) <-chan error {
-	t.Helper()
+func serve(ctx context.Context, c *hotline.Client) <-chan error {
 	done := make(chan error, 1)
 	go func() { done <- c.Serve(ctx) }()
 	return done
@@ -188,7 +187,7 @@ func TestNewClient_transactionsBeforeTheLoginReply(t *testing.T) {
 		got <- string(tran.Field(hotline.FieldData).Data)
 		return nil, nil
 	})
-	serve(t, c, t.Context())
+	serve(t.Context(), c)
 	assert.Equal(t, "one", wait(t, got))
 	assert.Equal(t, "two", wait(t, got))
 }
@@ -283,7 +282,7 @@ func TestClient_Send(t *testing.T) {
 		replies <- tran
 		return nil, nil
 	})
-	serve(t, c, t.Context())
+	serve(t.Context(), c)
 
 	go func() { _ = c.Send(t.Context(), hotline.NewTransaction(hotline.TranGetUserNameList)) }()
 	req := read(t, server)
@@ -364,7 +363,7 @@ func TestClient_Do(t *testing.T) {
 		called <- struct{}{}
 		return nil, nil
 	})
-	serve(t, c, t.Context())
+	serve(t.Context(), c)
 
 	type result struct {
 		reply *hotline.Transaction
@@ -412,7 +411,7 @@ func TestClient_Do(t *testing.T) {
 
 func TestClient_Do_contextEnds(t *testing.T) {
 	c, server, _ := pipeClient(t, hotline.Config{})
-	serve(t, c, t.Context())
+	serve(t.Context(), c)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	got := make(chan error, 1)
@@ -449,7 +448,7 @@ func TestClient_Serve_sendsWhatHandlersReturn(t *testing.T) {
 	c.HandleFunc(hotline.TranShowAgreement, func(context.Context, *hotline.Client, *hotline.Transaction) ([]hotline.Transaction, error) {
 		return []hotline.Transaction{hotline.NewTransaction(hotline.TranAgreed)}, nil
 	})
-	serve(t, c, t.Context())
+	serve(t.Context(), c)
 
 	write(t, server, hotline.NewTransaction(hotline.TranShowAgreement))
 	agreed := read(t, server)
@@ -460,7 +459,7 @@ func TestClient_Serve_sendsWhatHandlersReturn(t *testing.T) {
 // When the server closes the connection, Serve returns io.EOF and closes the client.
 func TestClient_Serve_serverCloses(t *testing.T) {
 	c, server, _ := pipeClient(t, hotline.Config{})
-	done := serve(t, c, t.Context())
+	done := serve(t.Context(), c)
 	require.NoError(t, server.Close())
 
 	require.ErrorIs(t, wait(t, done), io.EOF)
@@ -473,7 +472,7 @@ func TestClient_Serve_contextEnds(t *testing.T) {
 	c, _, _ := pipeClient(t, hotline.Config{})
 	cause := errors.New("shutting down")
 	ctx, cancel := context.WithCancelCause(t.Context())
-	done := serve(t, c, ctx)
+	done := serve(ctx, c)
 
 	cancel(cause)
 	require.ErrorIs(t, wait(t, done), cause)
@@ -482,7 +481,7 @@ func TestClient_Serve_contextEnds(t *testing.T) {
 
 func TestClient_Serve_once(t *testing.T) {
 	c, _, _ := pipeClient(t, hotline.Config{})
-	first, second := serve(t, c, t.Context()), serve(t, c, t.Context())
+	first, second := serve(t.Context(), c), serve(t.Context(), c)
 	var err error
 	select {
 	case err = <-first:
@@ -601,7 +600,7 @@ func TestClient_refusesAnOutstandingID(t *testing.T) {
 func TestClient_Do_replyWinsOverClose(t *testing.T) {
 	for range 200 {
 		c, server, _ := pipeClient(t, hotline.Config{})
-		serve(t, c, t.Context())
+		serve(t.Context(), c)
 		go func() {
 			req, err := hotline.ReadTransaction(server)
 			if err != nil {
@@ -621,7 +620,7 @@ func TestClient_Do_replyWinsOverClose(t *testing.T) {
 // not repeat the ID and receive the earlier request's reply.
 func TestClient_chosenIDIsNotRepeated(t *testing.T) {
 	c, server, _ := pipeClient(t, hotline.Config{})
-	serve(t, c, t.Context())
+	serve(t.Context(), c)
 
 	chosen := hotline.NewTransaction(hotline.TranChatSend) // no handler: its reply is dropped
 	chosen.ID = 2                                          // the ID the count would give next
@@ -649,7 +648,7 @@ func TestClient_chosenIDIsNotRepeated(t *testing.T) {
 // nor of one that has been answered: a late reply could answer it.
 func TestClient_refusesAUsedID(t *testing.T) {
 	c, server, _ := pipeClient(t, hotline.Config{})
-	serve(t, c, t.Context())
+	serve(t.Context(), c)
 
 	chat := hotline.NewTransaction(hotline.TranChatSend) // no handler: nothing awaits its reply
 	chat.ID = 50
@@ -678,7 +677,7 @@ func TestClient_refusesAUsedID(t *testing.T) {
 // A reply that arrives after its Do gave up answers no later request: the ID is not used again.
 func TestClient_Do_lateReplyAnswersNoLaterRequest(t *testing.T) {
 	c, server, _ := pipeClient(t, hotline.Config{})
-	serve(t, c, t.Context())
+	serve(t.Context(), c)
 	reply := func(id uint32, text string) hotline.Transaction {
 		return hotline.Transaction{IsReply: true, ID: id, Fields: []hotline.Field{hotline.NewField(hotline.FieldData, []byte(text))}}
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // TranType identifies the operation a transaction requests.
@@ -299,7 +300,7 @@ func (t Transaction) MarshalBinary() ([]byte, error) {
 // field, so the result can be used without a nil check.
 func (t *Transaction) Field(id FieldType) *Field {
 	// When a field comes more than once, the last one counts, as on Hotline Server 1.9.1.
-	for i := len(t.Fields) - 1; i >= 0; i-- {
+	for i := range slices.Backward(t.Fields) {
 		if t.Fields[i].Type == id {
 			f := t.Fields[i]
 			return &f

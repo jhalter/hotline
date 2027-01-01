@@ -2,8 +2,8 @@ package hotline
 
 import (
 	"bytes"
-	"fmt"
 	"io"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,7 +12,7 @@ import (
 
 func TestFilePathComponentLengths(t *testing.T) {
 	for _, size := range []int{0, 1, 252, 253, 254, 255} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			name := bytes.Repeat([]byte{'x'}, size)
 			component := append([]byte{0, 0, byte(size)}, name...)
 			var fp FilePath
@@ -25,7 +25,7 @@ func TestFilePathComponentLengths(t *testing.T) {
 
 func TestFilePathRejectsTruncatedComponents(t *testing.T) {
 	for _, size := range []int{1, 252, 253, 254, 255} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			component := append([]byte{0, 0, byte(size)}, bytes.Repeat([]byte{'x'}, size-1)...)
 			var fp FilePath
 			err := fp.UnmarshalBinary(append([]byte{0, 1}, component...))

@@ -59,7 +59,7 @@ func ExampleDial() {
 	}
 	defer func() { _ = c.Close() }()
 
-	c.HandleFunc(hotline.TranChatMsg, func(ctx context.Context, c *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
+	c.HandleFunc(hotline.TranChatMsg, func(_ context.Context, _ *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
 		fmt.Print(string(t.Field(hotline.FieldData).Data))
 		return nil, nil
 	})
@@ -115,7 +115,7 @@ func ExampleTransaction_MarshalBinary() {
 // requests sent with Send.
 func ExampleClient_HandleFunc() {
 	var c *hotline.Client // from Dial
-	c.HandleFunc(hotline.TranGetUserNameList, func(ctx context.Context, c *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
+	c.HandleFunc(hotline.TranGetUserNameList, func(_ context.Context, _ *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
 		for _, f := range t.Fields {
 			if f.Type != hotline.FieldUsernameWithInfo {
 				continue

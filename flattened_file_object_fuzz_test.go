@@ -59,13 +59,13 @@ func FuzzFlattenedFileObjectReadFrom(f *testing.F) {
 	copy(huge[36:40], []byte{0xff, 0xff, 0xff, 0xff})
 	f.Add(huge)
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var ffo FlattenedFileObject
 		_, _ = ffo.ReadFrom(bytes.NewReader(data)) // must not panic or over-allocate
 	})
 }
 
-// TestFlattenedFileObject_ReadFrom_RoundTrip pins that ReadFrom can parse what Read encodes.
+// TestFlattenedFileObject_ReadFrom_RoundTrip pins that ReadFrom can parse what MarshalBinary encodes.
 func TestFlattenedFileObject_ReadFrom_RoundTrip(t *testing.T) {
 	sample := sampleFFOBytes(t)
 
