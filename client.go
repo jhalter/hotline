@@ -307,8 +307,12 @@ type pendingRequest struct {
 }
 
 // HandleFunc registers handler for transactions of type tranType, replacing any handler
-// registered before.
+// registered before. It panics if handler is nil.
 func (c *Client) HandleFunc(tranType TranType, handler ClientHandler) {
+	if handler == nil {
+		panic("hotline: nil handler")
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.handlers == nil {

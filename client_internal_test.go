@@ -23,6 +23,21 @@ func discardClient(t *testing.T) *Client {
 	return c
 }
 
+func TestClient_HandleFunc_rejectsNil(t *testing.T) {
+	c := discardClient(t)
+	called := false
+	c.HandleFunc(TranChatMsg, func(context.Context, *Client, *Transaction) ([]Transaction, error) {
+		called = true
+		return nil, nil
+	})
+
+	require.PanicsWithValue(t, "hotline: nil handler", func() {
+		c.HandleFunc(TranChatMsg, nil)
+	})
+	c.dispatch(t.Context(), &Transaction{Type: TranChatMsg})
+	assert.True(t, called, "the original handler remains registered")
+}
+
 func pendingCount(c *Client) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
