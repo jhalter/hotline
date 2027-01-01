@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // FieldType identifies what a field holds.
@@ -100,11 +101,11 @@ func appendFields(b []byte, fields []Field) ([]byte, error) {
 	}
 	b = binary.BigEndian.AppendUint16(b, uint16(len(fields)))
 	for i, field := range fields {
-		encoded, err := field.MarshalBinary()
+		var err error
+		b, err = field.AppendBinary(b)
 		if err != nil {
 			return nil, fmt.Errorf("field %d: %w", i, err)
 		}
-		b = append(b, encoded...)
 	}
 	return b, nil
 }
@@ -169,13 +170,19 @@ func (f *Field) DecodeNewsPath() ([]string, error) {
 
 // MarshalBinary encodes the field.
 func (f Field) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends the field's type, length and data to b.
+// It returns an error if the data exceeds 65,535 bytes.
+func (f Field) AppendBinary(b []byte) ([]byte, error) {
 	if len(f.Data) > math.MaxUint16 {
 		return nil, fmt.Errorf("field data of %d bytes exceeds the %d byte limit", len(f.Data), math.MaxUint16)
 	}
-	buf := make([]byte, 0, minFieldLen+len(f.Data))
-	buf = binary.BigEndian.AppendUint16(buf, uint16(f.Type))
-	buf = binary.BigEndian.AppendUint16(buf, uint16(len(f.Data)))
-	return append(buf, f.Data...), nil
+	b = slices.Grow(b, minFieldLen+len(f.Data))
+	b = binary.BigEndian.AppendUint16(b, uint16(f.Type))
+	b = binary.BigEndian.AppendUint16(b, uint16(len(f.Data)))
+	return append(b, f.Data...), nil
 }
 
 // UnmarshalBinary decodes a field from the start of p.

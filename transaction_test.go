@@ -330,3 +330,21 @@ func TestTransaction_MarshalBinaryRefusesAnOversizedBody(t *testing.T) {
 	_, err = ReadTransaction(bytes.NewReader(b))
 	require.NoError(t, err, "and read back")
 }
+
+func BenchmarkTransactionMarshalBinary(b *testing.B) {
+	for _, count := range []int{1, 100, 1000} {
+		b.Run(fmt.Sprintf("%d_fields", count), func(b *testing.B) {
+			fields := make([]Field, count)
+			for i := range fields {
+				fields[i] = NewField(FieldData, make([]byte, 64))
+			}
+			t := NewTransaction(TranGetFileNameList, fields...)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := t.MarshalBinary(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

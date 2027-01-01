@@ -2,6 +2,7 @@ package hotline
 
 import (
 	"bytes"
+	"encoding"
 	"runtime"
 	"testing"
 
@@ -28,6 +29,21 @@ func TestField_MarshalBinary(t *testing.T) {
 	again, err := f.MarshalBinary()
 	require.NoError(t, err)
 	assert.Equal(t, want, again)
+}
+
+func TestField_AppendBinary(t *testing.T) {
+	field := NewField(FieldData, []byte("hi"))
+	var appender encoding.BinaryAppender = field
+	buf := make([]byte, 1, 7)
+	buf[0] = 42
+	got, err := appender.AppendBinary(buf)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{42, 0, 101, 0, 2, 'h', 'i'}, got)
+	assert.Same(t, &buf[0], &got[0])
+
+	_, err = (Field{Data: make([]byte, 65536)}).AppendBinary(buf)
+	require.Error(t, err)
+	assert.Equal(t, []byte{42}, buf)
 }
 
 func TestField_DecodeInt(t *testing.T) {
