@@ -2,6 +2,7 @@ package hotline
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -17,9 +18,15 @@ import (
 func discardClient(t *testing.T) *Client {
 	t.Helper()
 	clientConn, serverConn := net.Pipe()
+	t.Cleanup(func() { _ = serverConn.Close() })
 	go func() { _, _ = io.Copy(io.Discard, serverConn) }()
-	c := &Client{conn: clientConn, logger: slog.New(slog.DiscardHandler), done: make(chan struct{}), writeSem: make(chan struct{}, 1)}
-	t.Cleanup(func() { _ = c.Close(); _ = serverConn.Close() })
+	return clientWithConn(t, clientConn)
+}
+
+func clientWithConn(t *testing.T, conn net.Conn) *Client {
+	t.Helper()
+	c := &Client{conn: conn, logger: slog.New(slog.DiscardHandler), done: make(chan struct{}), writeSem: make(chan struct{}, 1)}
+	t.Cleanup(func() { _ = c.Close() })
 	return c
 }
 
@@ -36,6 +43,88 @@ func TestClient_HandleFunc_rejectsNil(t *testing.T) {
 	})
 	c.dispatch(t.Context(), &Transaction{Type: TranChatMsg})
 	assert.True(t, called, "the original handler remains registered")
+}
+
+type writeDeadlineConn struct {
+	net.Conn
+	fail    func(time.Time) error
+	started chan struct{}
+}
+
+func (c writeDeadlineConn) SetWriteDeadline(deadline time.Time) error {
+	if err := c.fail(deadline); err != nil {
+		return err
+	}
+	return c.Conn.SetWriteDeadline(deadline)
+}
+
+func (c writeDeadlineConn) Write(b []byte) (int, error) {
+	if c.started != nil {
+		close(c.started)
+	}
+	return c.Conn.Write(b)
+}
+
+func TestClient_writeDeadlineErrors(t *testing.T) {
+	deadlineErr := errors.New("write deadline unsupported")
+	reject := func(time.Time) error { return deadlineErr }
+	req := NewTransaction(TranGetMsgs)
+
+	t.Run("setup fails before writing", func(t *testing.T) {
+		c := discardClient(t)
+		started := make(chan struct{})
+		c.conn = writeDeadlineConn{Conn: c.conn, fail: reject, started: started}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := c.Do(ctx, req)
+		require.ErrorIs(t, err, deadlineErr)
+		require.Zero(t, outstanding(c))
+		select {
+		case <-started:
+			t.Fatal("wrote a request without its deadline")
+		default:
+		}
+		require.NoError(t, c.Send(t.Context(), req), "a write without a deadline still works")
+	})
+
+	t.Run("cancellation closes a blocked connection", func(t *testing.T) {
+		conn, peer := net.Pipe()
+		t.Cleanup(func() { _ = peer.Close() })
+		started := make(chan struct{})
+		c := clientWithConn(t, writeDeadlineConn{Conn: conn, fail: reject, started: started})
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		done := make(chan error, 1)
+		go func() { done <- c.Send(ctx, req) }()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Send did not start writing")
+		}
+		cause := errors.New("stop writing")
+		cancel(cause)
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, cause)
+		case <-time.After(5 * time.Second):
+			t.Fatal("cancellation did not unblock Send")
+		}
+		require.ErrorIs(t, c.Send(t.Context(), req), ErrClosed)
+	})
+
+	t.Run("a failed reset closes the client", func(t *testing.T) {
+		c := discardClient(t)
+		c.conn = writeDeadlineConn{Conn: c.conn, fail: func(deadline time.Time) error {
+			if deadline.IsZero() {
+				return deadlineErr
+			}
+			return nil
+		}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.ErrorIs(t, c.Send(ctx, req), deadlineErr)
+		require.ErrorIs(t, c.Send(t.Context(), req), ErrClosed)
+	})
 }
 
 func pendingCount(c *Client) int {

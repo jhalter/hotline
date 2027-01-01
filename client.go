@@ -360,9 +360,12 @@ func clientHandshake(w io.Writer, r io.Reader) error {
 // used before (see NextID), and ErrTooManyPending if its reply is to be dispatched and MaxPending
 // requests already await theirs.
 //
-// ctx bounds the wait for any write under way and the write itself. If ctx ends before any of t
-// is written, Send returns the context's error and the client stays open. A write that fails or
-// is cut short can leave part of t on the connection, so after one Send closes the client.
+// ctx bounds the wait for any write under way and the write itself. If the connection refuses
+// ctx's deadline, Send returns the error without writing. If ctx ends before any of t is
+// written, Send returns the context's error and the client stays open unless the connection
+// fails to interrupt the write or clear the deadline. Either failure closes the client, as
+// does a partial write or any other write error. A deadline reset error after a successful
+// write means t was sent.
 func (c *Client) Send(ctx context.Context, t Transaction) error {
 	tracked := false
 	register := func(t *Transaction) error {
@@ -507,7 +510,7 @@ func (c *Client) write(ctx context.Context, t *Transaction, register func(*Trans
 }
 
 // writeHeld encodes t and writes it to the connection within ctx. The caller holds the write
-// slot. It closes the client if a write fails, unless ctx ended before any of t was written.
+// slot until the deadline has been cleared or the connection closed.
 func (c *Client) writeHeld(ctx context.Context, t Transaction) error {
 	b, err := t.MarshalBinary()
 	if err != nil {
@@ -516,36 +519,49 @@ func (c *Client) writeHeld(ctx context.Context, t Transaction) error {
 
 	deadline, hasDeadline := ctx.Deadline()
 	if hasDeadline {
-		_ = c.conn.SetWriteDeadline(deadline)
+		if err := c.conn.SetWriteDeadline(deadline); err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return ErrClosed
+			}
+			return fmt.Errorf("set write deadline: %w", err)
+		}
 	}
 	// A deadline in the past interrupts a write that is under way when ctx ends.
-	interrupted := make(chan struct{})
+	interrupted := make(chan bool, 1)
 	stop := context.AfterFunc(ctx, func() {
-		_ = c.conn.SetWriteDeadline(time.Unix(1, 0))
-		close(interrupted)
+		err := c.conn.SetWriteDeadline(time.Unix(1, 0))
+		if err != nil {
+			// Closing the connection is the only remaining way to unblock Write.
+			_ = c.Close()
+		}
+		interrupted <- err == nil
 	})
 	n, err := c.conn.Write(b)
-	if hasDeadline && errors.Is(err, os.ErrDeadlineExceeded) {
-		// The connection's deadline is ctx's, so ctx is ending too.
+	if hasDeadline && errors.Is(err, os.ErrDeadlineExceeded) && !time.Now().Before(deadline) {
+		// The write deadline may fire just before ctx's timer.
 		<-ctx.Done()
 	}
+	resetDeadline := hasDeadline
 	if !stop() {
-		// Wait until the interruption is in place, so the reset below undoes it.
-		<-interrupted
+		// Wait for the callback. Only a connection it left open needs a reset.
+		resetDeadline = <-interrupted
 	}
-	if err != nil && ctx.Err() != nil {
-		// ctx ended, so its end is why the write failed. stop can report that it stopped the
-		// interruption even after ctx is done, so ctx itself is asked.
-		err = context.Cause(ctx)
-	}
-	if hasDeadline || ctx.Err() != nil {
-		_ = c.conn.SetWriteDeadline(time.Time{})
-	}
-	if err != nil && n == 0 && ctx.Err() != nil {
-		// ctx ended before any of t was written, so the connection is still in step.
-		return err
+	if resetDeadline {
+		if resetErr := c.conn.SetWriteDeadline(time.Time{}); resetErr != nil {
+			// A stale deadline could break the next write. Preserve any write error.
+			_ = c.Close()
+			if err == nil {
+				return fmt.Errorf("transaction sent but could not clear write deadline: %w", resetErr)
+			}
+		}
 	}
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			if n == 0 {
+				return cause
+			}
+			err = cause
+		}
 		_ = c.Close()
 		if errors.Is(err, net.ErrClosed) {
 			return ErrClosed
