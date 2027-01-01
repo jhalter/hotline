@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -326,31 +325,6 @@ func (c *Client) lookupHandler(tranType TranType) ClientHandler {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.handlers[tranType]
-}
-
-// ClientHandshake is the handshake a client sends after connecting: the protocol "TRTP", the
-// sub-protocol "HOTL", version 1 and sub-version 2.
-const ClientHandshake = "TRTPHOTL\x00\x01\x00\x02"
-
-// ServerHandshake is a server's reply to a valid handshake: the protocol and a zero error code.
-const ServerHandshake = "TRTP\x00\x00\x00\x00"
-
-// clientHandshake performs the client side of the session handshake, writing to w and reading
-// the reply from r.
-func clientHandshake(w io.Writer, r io.Reader) error {
-	if _, err := io.WriteString(w, ClientHandshake); err != nil {
-		return fmt.Errorf("write handshake: %w", err)
-	}
-
-	reply := make([]byte, len(ServerHandshake))
-	if _, err := io.ReadFull(r, reply); err != nil {
-		return fmt.Errorf("read handshake reply: %w", err)
-	}
-	if string(reply) != ServerHandshake {
-		// In the case of an error, client and server close the connection.
-		return fmt.Errorf("unexpected handshake response: %x", reply)
-	}
-	return nil
 }
 
 // Send writes t to the server. A request with ID 0 is given the next ID. If a handler is
