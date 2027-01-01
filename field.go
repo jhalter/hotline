@@ -1,7 +1,6 @@
 package hotline
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -140,14 +139,11 @@ func (f *Field) DecodeInt() (int, error) {
 // Official Hotline clients send 2 bytes when possible; some third-party clients
 // always send 4 bytes.
 func (f *Field) DecodeUint32() (uint32, error) {
-	switch len(f.Data) {
-	case 2:
-		return uint32(binary.BigEndian.Uint16(f.Data)), nil
-	case 4:
-		return binary.BigEndian.Uint32(f.Data), nil
+	value, ok := uintFromBytes(f.Data)
+	if !ok {
+		return 0, fmt.Errorf("integer field is %d bytes, want 2 or 4", len(f.Data))
 	}
-
-	return 0, fmt.Errorf("integer field is %d bytes, want 2 or 4", len(f.Data))
+	return value, nil
 }
 
 // DecodeObfuscatedString returns the field's data with Obfuscate undone.
@@ -155,41 +151,20 @@ func (f *Field) DecodeObfuscatedString() string {
 	return string(Obfuscate(f.Data))
 }
 
-// DecodeNewsPath decodes the field data to a news path.
-// Example News Path data for a Category nested under two Bundles:
-// 00000000  00 03 00 00 10 54 6f 70  20 4c 65 76 65 6c 20 42  |.....Top Level B|
-// 00000010  75 6e 64 6c 65 00 00 13  53 65 63 6f 6e 64 20 4c  |undle...Second L|
-// 00000020  65 76 65 6c 20 42 75 6e  64 6c 65 00 00 0f 4e 65  |evel Bundle...Ne|
-// 00000030  73 74 65 64 20 43 61 74  65 67 6f 72 79           |sted Category|
+// DecodeNewsPath returns the bundle and category names in a [FieldNewsPath].
+// An empty field or a zero component count returns a non-nil empty slice.
 func (f *Field) DecodeNewsPath() ([]string, error) {
 	if len(f.Data) == 0 {
 		return []string{}, nil
 	}
-	if len(f.Data) < 2 {
-		return nil, fmt.Errorf("news path too short: %d bytes", len(f.Data))
+	path, _, err := cutPath(f.Data)
+	if err != nil {
+		return nil, fmt.Errorf("news path: %w", err)
 	}
-
-	pathCount := binary.BigEndian.Uint16(f.Data[0:2])
-
-	scanner := bufio.NewScanner(bytes.NewReader(f.Data[2:]))
-	scanner.Split(newsPathScanner)
-
-	// Each item takes at least 3 bytes, so no more fit than that allows: a count beyond them is
-	// reported truncated below, without first allocating for it.
-	paths := make([]string, 0, min(int(pathCount), len(f.Data[2:])/3))
-
-	for i := uint16(0); i < pathCount; i++ {
-		if !scanner.Scan() {
-			return nil, fmt.Errorf("news path truncated: declared %d items, found %d", pathCount, i)
-		}
-		paths = append(paths, scanner.Text())
+	if path == nil {
+		return []string{}, nil
 	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan news path: %w", err)
-	}
-
-	return paths, nil
+	return path, nil
 }
 
 // MarshalBinary encodes the field.

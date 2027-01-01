@@ -42,23 +42,33 @@ func (fp *FilePath) UnmarshalBinary(b []byte) error {
 		*fp = nil
 		return nil
 	}
-	if len(b) < 2 {
-		return errors.New("file path shorter than its 2 byte item count")
+	path, _, err := cutPath(b)
+	if err != nil {
+		return fmt.Errorf("file path: %w", err)
 	}
-	count := int(binary.BigEndian.Uint16(b[0:2]))
+	*fp = path
+	return nil
+}
+
+// cutPath decodes the counted components shared by file and news paths.
+// Search requires an exact match, while other callers allow trailing bytes.
+func cutPath(b []byte) ([]string, []byte, error) {
+	if len(b) < 2 {
+		return nil, nil, errors.New("missing 2-byte item count")
+	}
+	count := int(binary.BigEndian.Uint16(b))
 	rest := b[2:]
-	var path FilePath
+	var path []string // Grow with the data, since the count comes from the peer.
 	for i := range count {
 		if len(rest) < filePathItemHeaderLen {
-			return fmt.Errorf("file path item %d: %w", i+1, io.ErrUnexpectedEOF)
+			return nil, nil, fmt.Errorf("item %d: %w", i+1, io.ErrUnexpectedEOF)
 		}
 		end := filePathItemHeaderLen + int(rest[2])
 		if len(rest) < end {
-			return fmt.Errorf("file path item %d name: %w", i+1, io.ErrUnexpectedEOF)
+			return nil, nil, fmt.Errorf("item %d name: %w", i+1, io.ErrUnexpectedEOF)
 		}
 		path = append(path, string(rest[filePathItemHeaderLen:end]))
 		rest = rest[end:]
 	}
-	*fp = path
-	return nil
+	return path, rest, nil
 }

@@ -307,63 +307,6 @@ func TestNewsArticleList_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestNewsPathScanner(t *testing.T) {
-	tests := []struct {
-		name        string
-		data        []byte
-		wantAdvance int
-		wantToken   []byte
-		wantErr     bool
-	}{
-		{
-			name:        "insufficient data",
-			data:        []byte{0x00, 0x01},
-			wantAdvance: 0,
-			wantToken:   nil,
-			wantErr:     false,
-		},
-		{
-			name:        "valid token",
-			data:        []byte{0x00, 0x01, 0x04, 0x74, 0x65, 0x73, 0x74}, // length 4, "test"
-			wantAdvance: 7,
-			wantToken:   []byte("test"),
-			wantErr:     false,
-		},
-		{
-			name:        "zero length token",
-			data:        []byte{0x00, 0x01, 0x00},
-			wantAdvance: 3,
-			wantToken:   []byte{},
-			wantErr:     false,
-		},
-		{
-			name:        "single character token",
-			data:        []byte{0x00, 0x01, 0x01, 0x61}, // length 1, "a"
-			wantAdvance: 4,
-			wantToken:   []byte("a"),
-			wantErr:     false,
-		},
-		{
-			name:        "declared length past the data asks for more",
-			data:        []byte{0x00, 0x00, 0xff, 0x61}, // length 255, 1 byte present
-			wantAdvance: 0,
-			wantToken:   nil,
-			wantErr:     false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotAdvance, gotToken, err := newsPathScanner(tt.data, false)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("newsPathScanner() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			assert.Equal(t, tt.wantAdvance, gotAdvance)
-			assert.Equal(t, tt.wantToken, gotToken)
-		})
-	}
-}
-
 func TestNewsItem_UnmarshalBinary(t *testing.T) {
 	tests := []struct {
 		name     string

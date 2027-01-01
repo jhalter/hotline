@@ -247,18 +247,3 @@ func cutPString(b []byte) (s string, rest []byte, err error) {
 	n := 1 + int(b[0])
 	return string(b[1:n]), b[n:], nil
 }
-
-// newsPathScanner implements bufio.SplitFunc for parsing incoming byte slices into complete tokens
-func newsPathScanner(data []byte, _ bool) (advance int, token []byte, err error) {
-	if len(data) < 3 {
-		return 0, nil, nil
-	}
-
-	// An item whose declared length runs past the data is incomplete: ask for more rather than
-	// slicing out of range. At EOF the scan stops and DecodeNewsPath reports the path truncated.
-	advance = 3 + int(data[2])
-	if advance > len(data) {
-		return 0, nil, nil
-	}
-	return advance, data[3:advance], nil
-}

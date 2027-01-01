@@ -144,15 +144,11 @@ func (s FileSearch) Transaction() (Transaction, error) {
 // searchPath requires exactly the declared components. Filesystem and access
 // checks still belong to the server.
 func searchPath(b []byte) (FilePath, error) {
-	var p FilePath
-	if err := p.UnmarshalBinary(b); err != nil {
-		return nil, err
+	p, rest, err := cutPath(b)
+	if err != nil {
+		return nil, fmt.Errorf("search path: %w", err)
 	}
-	n := 2
-	for _, name := range p {
-		n += 3 + len(name)
-	}
-	if n != len(b) {
+	if len(rest) != 0 {
 		return nil, errors.New("invalid search path length")
 	}
 	return p, validateSearchPath(p)

@@ -90,6 +90,18 @@ func TestField_DecodeNewsPath(t *testing.T) {
 			wantErr: assert.NoError,
 		},
 		{
+			name:    "zero count",
+			fields:  fields{Data: []byte{0, 0}},
+			want:    []string{},
+			wantErr: assert.NoError,
+		},
+		{
+			name:    "ignore reserved and trailing bytes",
+			fields:  fields{Data: []byte{0, 2, 1, 2, 0, 0, 0, 1, 'a', 'b'}},
+			want:    []string{"", "a"},
+			wantErr: assert.NoError,
+		},
+		{
 			name:    "one byte of data returns an error instead of panicking",
 			fields:  fields{Data: []byte{0x00}},
 			want:    nil,
@@ -138,7 +150,7 @@ func TestField_DecodeNewsPath(t *testing.T) {
 			wantErr: assert.NoError,
 		},
 		{
-			name: "example from comments - nested categories",
+			name: "nested categories",
 			fields: fields{Data: []byte{
 				0x00, 0x03, // path count = 3
 				0x00, 0x00, 0x10, // 2 bytes unused + 1 byte length (16)
