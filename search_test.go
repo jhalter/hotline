@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"testing"
@@ -309,4 +310,43 @@ func TestSearchEntryMetadata(t *testing.T) {
 	results, err = decode()
 	require.Error(t, err)
 	require.Zero(t, results)
+}
+
+func BenchmarkFileSearchResults(b *testing.B) {
+	for _, mode := range []struct {
+		name string
+		caps hotline.Capabilities
+	}{
+		{"classic", hotline.CapabilityFileSearch},
+		{"large", hotline.CapabilityFileSearch | hotline.CapabilityLargeFiles},
+	} {
+		for _, count := range []int{1, 100, 1000} {
+			b.Run(fmt.Sprintf("%s/%d_hits", mode.name, count), func(b *testing.B) {
+				reply := hotline.Transaction{IsReply: true, Fields: []hotline.Field{hotline.SearchStatus(false)}}
+				for i := range count {
+					hit := hotline.FileSearchHit{
+						Parent: hotline.FilePath{"Docs", "Archive"},
+						Item: hotline.FileNameWithInfo{
+							Type: "TEXT", Creator: "ttxt", Size: 1024,
+							Name: []byte(fmt.Sprintf("readme-%04d.txt", i)),
+						},
+					}
+					if mode.caps.Has(hotline.CapabilityLargeFiles) {
+						size := 1<<32 + uint64(i)
+						hit.Size64 = &size
+					}
+					field, err := hit.Field()
+					require.NoError(b, err)
+					reply.Fields = append(reply.Fields, field)
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					results, err := hotline.ParseFileSearchResultsWithCapabilities(&reply, mode.caps)
+					if err != nil || len(results.Hits) != count {
+						b.Fatalf("parsed %d hits: %v", len(results.Hits), err)
+					}
+				}
+			})
+		}
+	}
 }

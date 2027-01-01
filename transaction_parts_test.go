@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"testing"
 
@@ -286,4 +287,29 @@ func TestTransactionAssembler_Read(t *testing.T) {
 		assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		assert.NotErrorIs(t, err, io.EOF)
 	})
+}
+
+// Keep the body fixed and measure framing and reassembly without decoding fields.
+func BenchmarkTransactionAssembler(b *testing.B) {
+	data, err := benchmarkTransaction(1000).MarshalBinary()
+	require.NoError(b, err)
+	body := data[tranHeaderLen:]
+	for _, parts := range []int{2, 16, 64} {
+		b.Run(fmt.Sprintf("%d_parts", parts), func(b *testing.B) {
+			var stream []byte
+			for i := range parts {
+				chunk := body[i*len(body)/parts : (i+1)*len(body)/parts]
+				stream = append(stream, testPart(TranGetFileNameList, 1, len(body), chunk)...)
+			}
+			var a TransactionAssembler
+			b.SetBytes(int64(len(stream)))
+			b.ReportAllocs()
+			for b.Loop() {
+				n, token, err := a.Split(stream, false)
+				if err != nil || n != len(stream) || len(token) != len(data) {
+					b.Fatalf("assembled %d bytes from %d: %v", len(token), n, err)
+				}
+			}
+		})
+	}
 }

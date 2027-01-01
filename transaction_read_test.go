@@ -3,6 +3,7 @@ package hotline
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"testing"
 
@@ -45,4 +46,22 @@ func TestTransaction_Err(t *testing.T) {
 
 func TestNewTransaction_leavesIDToTheSender(t *testing.T) {
 	assert.Zero(t, NewTransaction(TranChatSend).ID)
+}
+
+func BenchmarkReadTransaction(b *testing.B) {
+	for _, count := range []int{1, 100, 1000} {
+		b.Run(fmt.Sprintf("%d_fields", count), func(b *testing.B) {
+			data, err := benchmarkTransaction(count).MarshalBinary()
+			require.NoError(b, err)
+			b.SetBytes(int64(len(data)))
+			b.ReportAllocs()
+			var r bytes.Reader
+			for b.Loop() {
+				r.Reset(data)
+				if _, err := ReadTransaction(&r); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

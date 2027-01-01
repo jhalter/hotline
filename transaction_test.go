@@ -388,17 +388,38 @@ func TestTransaction_MarshalBinaryRejectsOversizedField(t *testing.T) {
 	require.Error(t, err)
 }
 
+func benchmarkTransaction(count int) Transaction {
+	fields := make([]Field, count)
+	for i := range fields {
+		fields[i] = NewField(FieldData, make([]byte, 64))
+	}
+	return NewTransaction(TranGetFileNameList, fields...)
+}
+
 func BenchmarkTransactionMarshalBinary(b *testing.B) {
 	for _, count := range []int{1, 100, 1000} {
 		b.Run(fmt.Sprintf("%d_fields", count), func(b *testing.B) {
-			fields := make([]Field, count)
-			for i := range fields {
-				fields[i] = NewField(FieldData, make([]byte, 64))
-			}
-			t := NewTransaction(TranGetFileNameList, fields...)
+			t := benchmarkTransaction(count)
 			b.ReportAllocs()
 			for b.Loop() {
 				if _, err := t.MarshalBinary(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkTransactionUnmarshalBinary(b *testing.B) {
+	for _, count := range []int{1, 100, 1000} {
+		b.Run(fmt.Sprintf("%d_fields", count), func(b *testing.B) {
+			data, err := benchmarkTransaction(count).MarshalBinary()
+			require.NoError(b, err)
+			b.SetBytes(int64(len(data)))
+			b.ReportAllocs()
+			var tr Transaction
+			for b.Loop() {
+				if err := tr.UnmarshalBinary(data); err != nil {
 					b.Fatal(err)
 				}
 			}
