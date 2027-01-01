@@ -223,3 +223,188 @@ func TestFileObjectRefusesAForkOver4GiB(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint32(1<<32-1), ffo.DataHeader.DataSize)
 }
+
+func TestServeFolderDownloadSkip(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"skip.txt": "not requested"})
+	var in, out bytes.Buffer
+	in.Write(action(hotline.FolderActionNextFile))
+	in.Write(action(hotline.FolderActionNextFile))
+	require.NoError(t, ServeFolderDownload(testStream{&in, &out}, root))
+	header, err := readItemHeader(&out)
+	require.NoError(t, err)
+	assert.Equal(t, hotline.FilePath{"skip.txt"}, header.Path)
+	assert.Empty(t, out.Bytes(), "a skipped item has no transfer size or data")
+}
+
+func TestServeFolderDownloadErrors(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"file": "abc"})
+	next := action(hotline.FolderActionNextFile)
+	resume := action(hotline.FolderActionResumeFile)
+	pastEnd, err := hotline.FileResumeData{
+		Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: 4}},
+	}.MarshalBinary()
+	require.NoError(t, err)
+	sized := append(binary.BigEndian.AppendUint16(nil, uint16(len(pastEnd))), pastEnd...)
+	for _, tc := range []struct {
+		name  string
+		input [][]byte
+		want  string
+	}{
+		{"missing opening action", nil, "read opening action"},
+		{"missing item action", [][]byte{next}, "read action for"},
+		{"unknown action", [][]byte{next, {0, 99}}, "unexpected action"},
+		{"missing resume length", [][]byte{next, resume}, "read resume data"},
+		{"truncated resume", [][]byte{next, resume, {0, 2, 0}}, "read resume data"},
+		{"resume past end", [][]byte{next, resume, sized}, "resume offset 4"},
+		{"truncated next action", [][]byte{next, action(hotline.FolderActionSendFile), {0}}, "read action after"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := bytes.NewReader(bytes.Join(tc.input, nil))
+			err := ServeFolderDownload(testStream{in, io.Discard}, root)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestReceiveFolderUploadInterrupted(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "file")
+	var in, out bytes.Buffer
+	sendItem(t, &in, "file", false)
+	sendFileData(t, &in, "file", []byte("abcdef"))
+	in.Truncate(in.Len() - 3)
+	err := ReceiveFolderUpload(testStream{&in, &out}, root, 1)
+	require.ErrorIs(t, err, io.EOF)
+	assert.NoFileExists(t, path)
+	partial, err := os.ReadFile(path + IncompleteSuffix)
+	require.NoError(t, err)
+	assert.Equal(t, "abc", string(partial))
+
+	in.Reset()
+	out.Reset()
+	sendItem(t, &in, "file", false)
+	sendFileData(t, &in, "file", []byte("def"))
+	require.NoError(t, ReceiveFolderUpload(testStream{&in, &out}, root, 1))
+	require.Equal(t, hotline.FolderActionNextFile, readAction(t, &out))
+	require.Equal(t, hotline.FolderActionResumeFile, readAction(t, &out))
+	var resume hotline.FileResumeData
+	require.NoError(t, readSized(&out, resume.UnmarshalBinary))
+	assert.Equal(t, []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: 3}}, resume.Forks)
+	assert.Equal(t, hotline.FolderActionNextFile, readAction(t, &out))
+	complete, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "abcdef", string(complete))
+	assert.NoFileExists(t, path+IncompleteSuffix)
+}
+
+func TestReceiveFolderUploadErrors(t *testing.T) {
+	empty, err := (hotline.FolderItemHeader{}).MarshalBinary()
+	require.NoError(t, err)
+	var file bytes.Buffer
+	sendItem(t, &file, "file", false)
+	for _, tc := range []struct {
+		name  string
+		input []byte
+		want  string
+	}{
+		{"short length", []byte{0}, "read header of item 1"},
+		{"short header", []byte{0, 4, 0}, "read header of item 1"},
+		{"empty path", empty, "empty path"},
+		{"missing size", file.Bytes(), "read transfer size"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			err := ReceiveFolderUpload(testStream{bytes.NewReader(tc.input), io.Discard}, root, 1)
+			require.ErrorContains(t, err, tc.want)
+			entries, err := os.ReadDir(root)
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+		})
+	}
+}
+
+// disconnectAfter simulates a peer that stops reading after a byte budget.
+type disconnectAfter int
+
+func (w *disconnectAfter) Write(p []byte) (int, error) {
+	n := min(int(*w), len(p))
+	*w -= disconnectAfter(n)
+	if n < len(p) {
+		return n, io.ErrClosedPipe
+	}
+	return n, nil
+}
+
+func TestServeFolderDownloadDisconnect(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"file": "abc"})
+	var header bytes.Buffer
+	sendItem(t, &header, "file", false)
+	for _, tc := range []struct {
+		name  string
+		limit int
+	}{
+		{"item header", 0},
+		{"transfer size", header.Len()},
+		{"file metadata", header.Len() + 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var in bytes.Buffer
+			in.Write(action(hotline.FolderActionNextFile))
+			in.Write(action(hotline.FolderActionSendFile))
+			out := disconnectAfter(tc.limit)
+			require.ErrorIs(t, ServeFolderDownload(testStream{&in, &out}, root), io.ErrClosedPipe)
+		})
+	}
+}
+
+func TestReceiveFolderUploadDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		folder bool
+		resume bool
+		limit  disconnectAfter
+	}{
+		{"opening action", false, false, 0},
+		{"folder acknowledgement", true, false, 2},
+		{"send action", false, false, 2},
+		{"resume action", false, true, 2},
+		{"resume data", false, true, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.resume {
+				writeFiles(t, root, map[string]string{"item" + IncompleteSuffix: "abc"})
+			}
+			var in bytes.Buffer
+			sendItem(t, &in, "item", tc.folder)
+			err := ReceiveFolderUpload(testStream{&in, &tc.limit}, root, 1)
+			require.ErrorIs(t, err, io.ErrClosedPipe)
+			if tc.resume {
+				data, err := os.ReadFile(filepath.Join(root, "item"+IncompleteSuffix))
+				require.NoError(t, err)
+				assert.Equal(t, "abc", string(data))
+			}
+		})
+	}
+}
+
+func TestFolderTransferFilesystemErrors(t *testing.T) {
+	root := t.TempDir()
+	_, err := FolderItemCount(filepath.Join(root, "missing"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	// Neither the upload root nor a child folder can replace a regular file.
+	writeFiles(t, root, map[string]string{"existing": "original"})
+	path := filepath.Join(root, "existing")
+	var in bytes.Buffer
+	rw := testStream{&in, io.Discard}
+	require.Error(t, ReceiveFolderUpload(rw, path, 1))
+	sendItem(t, &in, "existing", true)
+	require.Error(t, ReceiveFolderUpload(rw, root, 1))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "original", string(data))
+}
