@@ -512,3 +512,8 @@ func TestTrackerListing_truncatedHeader(t *testing.T) {
 	_, err := TrackerListing(conn)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
+
+func TestServerRecord_Addr(t *testing.T) {
+	s := ServerRecord{IP: netip.AddrFrom4([4]byte{127, 0, 0, 1}), Port: 5500}
+	assert.Equal(t, "127.0.0.1:5500", s.Addr())
+}

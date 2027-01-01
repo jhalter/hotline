@@ -58,3 +58,7 @@ func TestFolderItemHeader_UnmarshalBinary_sizeMismatch(t *testing.T) {
 	var h FolderItemHeader
 	require.Error(t, h.UnmarshalBinary([]byte{0x00, 0x0b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x03, 'f', 'o', 'o'}))
 }
+
+func TestFolderAction_Bytes(t *testing.T) {
+	assert.Equal(t, []byte{0, 3}, FolderActionNextFile.Bytes())
+}

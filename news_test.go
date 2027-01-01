@@ -518,3 +518,8 @@ func TestNewsItem_UnmarshalBinary_atomic(t *testing.T) {
 	require.Error(t, cat.UnmarshalBinary([]byte{0x00, 0x03, 0x00, 0x01, 0x01}))
 	assert.Equal(t, NewsItem{Type: NewsBundle, Count: 3, Name: "kept"}, cat)
 }
+
+func TestNewsItemTypeValues(t *testing.T) {
+	assert.Equal(t, NewsItemType(2), NewsBundle)
+	assert.Equal(t, NewsItemType(3), NewsCategory)
+}

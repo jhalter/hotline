@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFileNameWithInfo_MarshalBinary(t *testing.T) {
@@ -105,4 +106,19 @@ func TestFileNameWithInfo_UnmarshalBinary(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFileNameWithInfo_NameLengthIsDerived(t *testing.T) {
+	b, err := FileNameWithInfo{Type: "TEXT", Name: []byte("notes.txt")}.MarshalBinary()
+	require.NoError(t, err)
+
+	var got FileNameWithInfo
+	require.NoError(t, got.UnmarshalBinary(b))
+	assert.Equal(t, []byte("notes.txt"), got.Name)
+	assert.Equal(t, FourCC("TEXT"), got.Type)
+}
+
+func TestFileNameWithInfo_MarshalBinaryRejectsLongName(t *testing.T) {
+	_, err := FileNameWithInfo{Name: make([]byte, 65536)}.MarshalBinary()
+	require.Error(t, err)
 }

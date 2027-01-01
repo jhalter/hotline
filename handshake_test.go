@@ -76,3 +76,8 @@ func TestAcceptHandshake(t *testing.T) {
 		})
 	}
 }
+
+func TestHandshakeConstants(t *testing.T) {
+	assert.Equal(t, []byte{'T', 'R', 'T', 'P', 'H', 'O', 'T', 'L', 0, 1, 0, 2}, []byte(ClientHandshake))
+	assert.Equal(t, []byte{'T', 'R', 'T', 'P', 0, 0, 0, 0}, []byte(ServerHandshake))
+}

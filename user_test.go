@@ -2,6 +2,7 @@ package hotline
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,4 +84,40 @@ func TestObfuscate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUserFlags(t *testing.T) {
+	var f UserFlags
+	f.Set(UserFlagAdmin, true)
+	f.Set(UserFlagRefusePChat, true)
+	assert.True(t, f.IsSet(UserFlagAdmin))
+	assert.False(t, f.IsSet(UserFlagAway))
+	assert.Equal(t, []byte{0, 0b1010}, f.Bytes(), "admin is bit 1 and refuse private chat bit 3")
+
+	f.Set(UserFlagAdmin, false)
+	assert.False(t, f.IsSet(UserFlagAdmin))
+	assert.True(t, f.IsSet(UserFlagRefusePChat))
+}
+
+// The flag and option constants are bit masks with the protocol's values, not bit positions.
+func TestUserFlagAndOptionValues(t *testing.T) {
+	assert.Equal(t, UserFlags(1), UserFlagAway)
+	assert.Equal(t, UserFlags(2), UserFlagAdmin)
+	assert.Equal(t, UserFlags(4), UserFlagRefusePM)
+	assert.Equal(t, UserFlags(8), UserFlagRefusePChat)
+	assert.Equal(t, UserOptions(1), UserOptRefusePM)
+	assert.Equal(t, UserOptions(2), UserOptRefuseChat)
+	assert.Equal(t, UserOptions(4), UserOptAutoResponse)
+	var opts UserOptions
+	opts.Set(UserOptRefuseChat, true)
+	assert.True(t, opts.IsSet(UserOptRefuseChat))
+	assert.False(t, opts.IsSet(UserOptRefusePM))
+	assert.Equal(t, []byte{0, 2}, opts.Bytes())
+	opts.Set(UserOptRefuseChat, false)
+	assert.Equal(t, UserOptions(0), opts)
+}
+
+func TestUser_MarshalBinaryRejectsLongName(t *testing.T) {
+	_, err := User{Name: strings.Repeat("x", 65536)}.MarshalBinary()
+	assert.Error(t, err)
 }

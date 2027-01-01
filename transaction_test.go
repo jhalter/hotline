@@ -331,6 +331,63 @@ func TestTransaction_MarshalBinaryRefusesAnOversizedBody(t *testing.T) {
 	require.NoError(t, err, "and read back")
 }
 
+func TestTranType_String(t *testing.T) {
+	assert.Equal(t, "Get file list", TranGetFileNameList.String())
+	assert.Equal(t, "TranType(9999)", TranType(9999).String())
+	assert.Equal(t, "Keepalive", fmt.Sprint(TranKeepAlive))
+}
+
+func TestTransaction_Field(t *testing.T) {
+	tran := NewTransaction(TranChatSend, NewField(FieldData, []byte("a")), NewField(FieldData, []byte("b")))
+
+	assert.Equal(t, []byte("b"), tran.Field(FieldData).Data, "last field of the type")
+
+	missing := tran.Field(FieldUserName)
+	require.NotNil(t, missing)
+	assert.Empty(t, missing.Data)
+
+	f := tran.Field(FieldData)
+	f.Type = FieldUserName
+	assert.Equal(t, FieldData, tran.Fields[1].Type)
+	f.Data[0] = 'c'
+	assert.Equal(t, []byte("c"), tran.Fields[1].Data)
+}
+
+func TestTransaction_MarshalBinaryDerivesSizes(t *testing.T) {
+	tran := Transaction{Type: TranChatSend, ID: 0x01020304, IsReply: true, ErrorCode: 7, Fields: []Field{
+		{Type: FieldData, Data: []byte("hai")},
+	}}
+	got, err := tran.MarshalBinary()
+	require.NoError(t, err)
+	assert.Equal(t, []byte{
+		0, 1, // flags, is reply
+		0, 105, // type
+		1, 2, 3, 4, // ID
+		0, 0, 0, 7, // error code
+		0, 0, 0, 9, // total size
+		0, 0, 0, 9, // data size
+		0, 1, // field count
+		0, 101, 0, 3, 'h', 'a', 'i',
+	}, got)
+}
+
+// Servers tell a field that is present but empty from one that is missing by its data being
+// non-nil, so decoding must keep that distinction.
+func TestTransaction_EmptyFieldIsNotNil(t *testing.T) {
+	b, err := NewTransaction(TranSetUser, NewField(FieldUserPassword, nil)).MarshalBinary()
+	require.NoError(t, err)
+
+	var got Transaction
+	require.NoError(t, got.UnmarshalBinary(b))
+	assert.NotNil(t, got.Field(FieldUserPassword).Data, "present but empty")
+	assert.Nil(t, got.Field(FieldUserName).Data, "missing")
+}
+
+func TestTransaction_MarshalBinaryRejectsOversizedField(t *testing.T) {
+	_, err := NewTransaction(TranChatSend, Field{Type: FieldData, Data: make([]byte, 65536)}).MarshalBinary()
+	require.Error(t, err)
+}
+
 func BenchmarkTransactionMarshalBinary(b *testing.B) {
 	for _, count := range []int{1, 100, 1000} {
 		b.Run(fmt.Sprintf("%d_fields", count), func(b *testing.B) {

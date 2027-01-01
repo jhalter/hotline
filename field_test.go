@@ -271,3 +271,17 @@ func TestUnmarshalFields_Truncated(t *testing.T) {
 		assert.Nil(t, fields, "prefix of %d of %d bytes", cut, len(b))
 	}
 }
+
+func TestNewField_CopiesDataAndIsNeverNil(t *testing.T) {
+	assert.Equal(t, []byte{}, NewField(FieldData, nil).Data)
+
+	data := []byte("abc")
+	f := NewField(FieldData, data)
+	data[0] = 'X'
+	assert.Equal(t, []byte("abc"), f.Data)
+}
+
+func TestField_MarshalBinaryRejectsOversizedData(t *testing.T) {
+	_, err := Field{Type: FieldData, Data: make([]byte, 65536)}.MarshalBinary()
+	require.Error(t, err)
+}
