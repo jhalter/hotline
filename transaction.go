@@ -308,3 +308,25 @@ func (t *Transaction) Field(id FieldType) *Field {
 
 	return &Field{}
 }
+
+// ReplyError is an error reply from the server.
+type ReplyError struct {
+	Code uint32 // The reply's error code, never 0
+	Text string // The reply's FieldError, as the server sent it: it may not be UTF-8
+}
+
+// Error returns the server's error text, or the error code when the server sent no text.
+func (e *ReplyError) Error() string {
+	if e.Text == "" {
+		return fmt.Sprintf("server error %d", e.Code)
+	}
+	return "server error: " + e.Text
+}
+
+// Err returns the transaction's error as a *ReplyError, or nil if its error code is 0.
+func (t *Transaction) Err() error {
+	if t.ErrorCode == 0 {
+		return nil
+	}
+	return &ReplyError{Code: t.ErrorCode, Text: string(t.Field(FieldError).Data)}
+}
