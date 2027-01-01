@@ -160,7 +160,7 @@ func (list *NewsArticleList) UnmarshalBinary(p []byte) error {
 // NewsArticleInfo is one article's entry in a NewsArticleList.
 type NewsArticleInfo struct {
 	ID          uint32
-	TimeStamp   NewsTime
+	Timestamp   NewsTime
 	ParentID    uint32 // ID of the article this replies to, or 0
 	Flags       uint32
 	Title       string // At most 255 bytes
@@ -175,7 +175,7 @@ const newsArticleInfoMinLen = 4 + 8 + 4 + 4 + 2 + 1 + 1
 // the title or poster is longer than 255 bytes.
 func (info NewsArticleInfo) MarshalBinary() ([]byte, error) {
 	b := binary.BigEndian.AppendUint32(nil, info.ID)
-	b = append(b, info.TimeStamp[:]...)
+	b = append(b, info.Timestamp[:]...)
 	b = binary.BigEndian.AppendUint32(b, info.ParentID)
 	b = binary.BigEndian.AppendUint32(b, info.Flags)
 	b = binary.BigEndian.AppendUint16(b, 1) // flavor count
@@ -205,7 +205,7 @@ func (info *NewsArticleInfo) decode(p []byte) (int, error) {
 
 	var a NewsArticleInfo
 	a.ID = binary.BigEndian.Uint32(p[0:4])
-	a.TimeStamp = NewsTime(p[4:12])
+	a.Timestamp = NewsTime(p[4:12])
 	a.ParentID = binary.BigEndian.Uint32(p[12:16])
 	a.Flags = binary.BigEndian.Uint32(p[16:20])
 	flavors := int(binary.BigEndian.Uint16(p[20:22]))

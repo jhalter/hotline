@@ -97,7 +97,7 @@ var sampleTime = NewsTime{0x07, 0xe8, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03}
 func TestNewsArticleInfo_MarshalBinary(t *testing.T) {
 	info := NewsArticleInfo{
 		ID:          0x00010203,
-		TimeStamp:   sampleTime,
+		Timestamp:   sampleTime,
 		ParentID:    7,
 		Flags:       0x01020304,
 		Title:       "Test Title",
@@ -134,7 +134,7 @@ func TestNewsArticleInfo_UnmarshalBinary_flavors(t *testing.T) {
 		b := append(append(append([]byte{}, head...), 0, 0), names...)
 		var info NewsArticleInfo
 		require.NoError(t, info.UnmarshalBinary(b))
-		assert.Equal(t, NewsArticleInfo{ID: 9, TimeStamp: sampleTime, Title: "T", Poster: "P"}, info)
+		assert.Equal(t, NewsArticleInfo{ID: 9, Timestamp: sampleTime, Title: "T", Poster: "P"}, info)
 	})
 	t.Run("two flavors", func(t *testing.T) {
 		b := append(append(append([]byte{}, head...), 0, 2), names...)
@@ -164,8 +164,8 @@ func TestNewsArticleList_MarshalBinary(t *testing.T) {
 		Name:        "test",
 		Description: "desc",
 		Articles: []NewsArticleInfo{
-			{ID: 1, TimeStamp: sampleTime, Title: "First", Poster: "A", ArticleSize: 4},
-			{ID: 2, TimeStamp: sampleTime, ParentID: 1, Title: "Second", Poster: "B", ArticleSize: 3},
+			{ID: 1, Timestamp: sampleTime, Title: "First", Poster: "A", ArticleSize: 4},
+			{ID: 2, Timestamp: sampleTime, ParentID: 1, Title: "Second", Poster: "B", ArticleSize: 3},
 		},
 	}
 	want := []byte{
@@ -234,7 +234,7 @@ func TestNewsArticleList_UnmarshalBinary(t *testing.T) {
 				0x00,
 			}, entry...),
 			want: NewsArticleList{Name: "A", Articles: []NewsArticleInfo{
-				{ID: 5, TimeStamp: sampleTime, Title: "Hi", Poster: "Al", ArticleSize: 2},
+				{ID: 5, Timestamp: sampleTime, Title: "Hi", Poster: "Al", ArticleSize: 2},
 			}},
 		},
 		{
@@ -294,7 +294,7 @@ func TestNewsArticleList_RoundTrip(t *testing.T) {
 			Name:        strings.Repeat("n", 255),
 			Description: strings.Repeat("d", 255),
 			Articles: []NewsArticleInfo{
-				{ID: 1, TimeStamp: sampleTime, Flags: 1, Title: "a", Poster: "b", ArticleSize: 100},
+				{ID: 1, Timestamp: sampleTime, Flags: 1, Title: "a", Poster: "b", ArticleSize: 100},
 				{ID: 2, ParentID: 1, Title: strings.Repeat("t", 255), Poster: strings.Repeat("p", 255)},
 			},
 		},
