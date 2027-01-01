@@ -6,23 +6,25 @@ import (
 	"math"
 )
 
-// ErrIDUsed is returned by Send and Do for a request whose ID may have been used before. Each ID
-// is sent once, so that no reply, however late, can answer a request it was not sent for.
+// ErrIDUsed is returned by [Client.Send] and [Client.Do] for an ID that may
+// have been used before. Reusing an ID could misdirect a late reply.
 var ErrIDUsed = errors.New("hotline: request ID was used before")
 
-// ErrIDsExhausted is returned by Send and Do once the client has given out every transaction ID,
-// 1 to 4,294,967,295: no ID is used twice, so the client can send no more requests. Reconnect
-// with a new client.
+// ErrIDsExhausted means the client cannot allocate another request ID.
+// Reconnect to start a new sequence.
 var ErrIDsExhausted = errors.New("hotline: transaction IDs exhausted")
 
-// NextID returns a new transaction ID, for a request whose ID must be known before it is sent.
-// IDs count up from 1 for each client. Send and Do give a request with ID 0 the next ID.
+// NextID reserves an ID for a request that needs one before it is sent.
+// The login uses ID 1. [Client.Send] and [Client.Do] assign an ID automatically
+// to requests with ID 0.
 //
-// Each ID is sent once. A request may carry an ID from NextID that no request has used, or an ID
-// above every ID given out so far, which moves the count past it; Send and Do refuse any other
-// with ErrIDUsed. An ID from NextID that is never sent lapses once MaxPending newer ones are
-// given out. The count does not wrap around: once every ID is given out, NextID returns 0, which
-// Send and Do answer with ErrIDsExhausted.
+// An explicit ID must be an unused reservation or greater than all IDs
+// assigned so far. A higher ID advances the sequence. Other IDs result in
+// [ErrIDUsed]. An unused reservation expires after [MaxPending] more calls
+// to NextID.
+//
+// The sequence never wraps. After the last ID, NextID returns 0 and automatic
+// assignment fails with [ErrIDsExhausted].
 func (c *Client) NextID() uint32 {
 	c.mu.Lock()
 	defer c.mu.Unlock()

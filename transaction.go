@@ -148,21 +148,19 @@ func (t TranType) String() string {
 	return fmt.Sprintf("TranType(%d)", uint16(t))
 }
 
-// NewTransaction returns a request of type t with the given fields and ID 0. A Client gives a
-// request with ID 0 the next of its IDs when it sends it.
+// NewTransaction returns a request of type t with ID 0. It retains fields and
+// their data. A [Client] assigns the next ID when it sends the request.
 func NewTransaction(t TranType, fields ...Field) Transaction {
 	return Transaction{Type: t, Fields: fields}
 }
 
-// UnmarshalBinary decodes a complete transaction, such as a token from TransactionScanner or the
-// result of ReadTransaction. Bytes after the transaction are ignored.
+// UnmarshalBinary decodes a complete transaction, such as a token from
+// [TransactionScanner]. It copies the field data and ignores trailing bytes.
 func (t *Transaction) UnmarshalBinary(p []byte) error {
-	// Make sure we have the minimum number of bytes for a transaction.
 	if len(p) < 22 {
 		return errors.New("transaction shorter than its 22 byte minimum")
 	}
 
-	// Read the total size field.
 	totalSize := binary.BigEndian.Uint32(p[12:16])
 	tranLen := int(20 + totalSize)
 
@@ -216,13 +214,13 @@ func (e *TransactionFramingError) Unwrap() error {
 	return nil
 }
 
-// TransactionScanner is a bufio.SplitFunc that splits a stream into whole transactions, for
-// UnmarshalBinary. It returns a *TransactionFramingError for a frame with an invalid size or one
-// cut short by the end of the stream. It sets no size limit of its own: the scanner's buffer
-// bounds a transaction, or use ReadTransaction, which allows up to MaxTransactionSize.
+// TransactionScanner is a [bufio.SplitFunc] that splits a stream into whole
+// transactions for [Transaction.UnmarshalBinary]. It returns a *[TransactionFramingError]
+// for invalid sizes or truncated frames. The scanner's buffer bounds the size of
+// a transaction. [ReadTransaction] accepts bodies up to [MaxTransactionSize].
 //
-// It frames by the total size alone, so it takes a transaction sent in parts for one followed
-// by garbage. Use a TransactionAssembler's Split to read those as Hotline Server 1.9.1 does.
+// TransactionScanner frames by total size alone. For transactions sent in parts,
+// use [TransactionAssembler.Split].
 func TransactionScanner(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	// The bytes that contain the size of a transaction are from 12:16, so we need at least 16 bytes
 	if len(data) < 16 {
@@ -257,14 +255,12 @@ const minFieldLen = 4
 // thousands of files is a few MiB) and keeps a hostile size field from forcing a huge allocation.
 const MaxTransactionSize = 16 << 20
 
-// ReadTransaction reads the next whole transaction from r and decodes it, putting it together
-// if it comes in parts. Unlike a bufio.Scanner using TransactionScanner, it has no buffer limit
-// below MaxTransactionSize. It returns io.EOF only if r ends before the transaction starts.
+// ReadTransaction decodes one transaction from r, joining consecutive parts.
+// It returns [io.EOF] only if r ends before the transaction starts.
 //
-// It allocates up to MaxTransactionSize as the transaction arrives: a server reading from
-// untrusted clients may want a lower limit of its own. A stream on which other transactions
-// come between the parts of one needs a TransactionAssembler of its own, which remembers the
-// unfinished ones from one Read to the next.
+// The default body limit is [MaxTransactionSize]. Use a [TransactionAssembler]
+// to set a lower limit or to retain unfinished transactions across reads when
+// other transactions can arrive between parts.
 func ReadTransaction(r io.Reader) (*Transaction, error) {
 	return new(TransactionAssembler).Read(r)
 }
@@ -296,10 +292,10 @@ func (t Transaction) MarshalBinary() ([]byte, error) {
 	return appendFields(buf, t.Fields)
 }
 
-// Field returns the first field of type id. If the transaction has none, it returns an empty
-// field, so the result can be used without a nil check.
+// Field returns a shallow copy of the last field of type id, following
+// Hotline Server 1.9.1. The copy shares its Data bytes with the transaction.
+// If id is absent, Field returns a non-nil, zero-valued [Field] with nil Data.
 func (t *Transaction) Field(id FieldType) *Field {
-	// When a field comes more than once, the last one counts, as on Hotline Server 1.9.1.
 	for i := range slices.Backward(t.Fields) {
 		if t.Fields[i].Type == id {
 			f := t.Fields[i]
@@ -324,7 +320,7 @@ func (e *ReplyError) Error() string {
 	return "server error: " + e.Text
 }
 
-// Err returns the transaction's error as a *ReplyError, or nil if its error code is 0.
+// Err returns the transaction's error as a *[ReplyError], or nil if its error code is 0.
 func (t *Transaction) Err() error {
 	if t.ErrorCode == 0 {
 		return nil

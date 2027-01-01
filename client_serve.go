@@ -5,14 +5,14 @@ import (
 	"errors"
 )
 
-// ClientHandler handles a transaction the client receives. A reply to a request sent with Send
-// is dispatched under the type of that request. The transactions it returns are sent to the
-// server.
+// ClientHandler handles an incoming transaction. A reply to [Client.Send]
+// is dispatched under the original request's type. [Client.Serve] logs any
+// handler error and sends the transactions the handler returns.
 //
-// Serve runs handlers one at a time, and reads nothing from the server while one runs. A handler
-// must therefore not call Do, which would wait for a reply that Serve cannot read until the
-// handler returns. To follow up with a request, return it, send it with Send and handle its reply
-// under its type, or call Do from a new goroutine.
+// Serve runs one handler at a time and pauses reading until the handler returns.
+// Calling [Client.Do] synchronously here would block Serve from reading the reply.
+// To request more information, return a request from the handler, use Send
+// with a reply handler, or call Do from a separate goroutine.
 type ClientHandler func(context.Context, *Client, *Transaction) ([]Transaction, error)
 
 // HandleFunc registers handler for transactions of type tranType, replacing any handler
@@ -37,13 +37,13 @@ func (c *Client) lookupHandler(tranType TranType) ClientHandler {
 	return c.handlers[tranType]
 }
 
-// Serve reads transactions from the server and dispatches each, until reading fails or ctx
-// ends. Either way it closes the client before returning. It returns the read error, which is
-// io.EOF when the server closed the connection cleanly, or the context's error if ctx ended.
+// Serve reads transactions until a read fails or ctx ends, then closes the
+// client. It returns the read error ([io.EOF] for a clean disconnect) or
+// the context's error if ctx ended.
 //
-// Replies go to the Do call waiting for them; other replies and the server's own transactions
-// go to the handler for their type. Serve runs handlers one at a time, in the order the server
-// sent their transactions, and reads nothing more until each returns: see ClientHandler.
+// Serve delivers replies to waiting [Client.Do] calls and dispatches other
+// transactions to registered handlers in arrival order. See [ClientHandler]
+// for how to send follow-up requests.
 func (c *Client) Serve(ctx context.Context) error {
 	c.mu.Lock()
 	switch {

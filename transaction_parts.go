@@ -97,8 +97,8 @@ func (a *TransactionAssembler) add(part []byte) ([]byte, error) {
 	return append(whole, data...), nil
 }
 
-// Split is a bufio.SplitFunc that splits a stream into whole transactions, for
-// Transaction.UnmarshalBinary. It returns a *TransactionFramingError for a part it cannot take
+// Split is a [bufio.SplitFunc] that splits a stream into whole transactions for
+// [Transaction.UnmarshalBinary]. It returns a *[TransactionFramingError] for an invalid part
 // or one cut short by the end of the stream. The scanner's buffer has to hold one part; a token
 // is valid until the next call, like any of a Scanner's.
 //

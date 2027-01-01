@@ -110,8 +110,9 @@ func appendFields(b []byte, fields []Field) ([]byte, error) {
 	return b, nil
 }
 
-// UnmarshalFields decodes a list of fields as MarshalFields encodes it. It returns an error, and no
-// fields, if b ends before the last field its count declares. Bytes after that field are ignored.
+// UnmarshalFields decodes the list produced by [MarshalFields]. It copies
+// the field data and ignores trailing bytes. A truncated list returns an
+// error and no fields.
 func UnmarshalFields(b []byte) ([]Field, error) {
 	if len(b) < 2 {
 		return nil, errors.New("field list shorter than its 2 byte count")
@@ -130,7 +131,8 @@ func UnmarshalFields(b []byte) ([]Field, error) {
 	return fields, nil
 }
 
-// DecodeInt decodes the field bytes to a native-width int.
+// DecodeInt converts a protocol integer to a native-width int. Use
+// [Field.DecodeUint32] to keep the full unsigned range on 32-bit systems.
 func (f *Field) DecodeInt() (int, error) {
 	value, err := f.DecodeUint32()
 	return int(value), err
@@ -147,7 +149,7 @@ func (f *Field) DecodeUint32() (uint32, error) {
 	return value, nil
 }
 
-// DecodeObfuscatedString returns the field's data with Obfuscate undone.
+// DecodeObfuscatedString returns the field's data with [Obfuscate] undone.
 func (f *Field) DecodeObfuscatedString() string {
 	return string(Obfuscate(f.Data))
 }

@@ -7,7 +7,8 @@ import (
 	"math"
 )
 
-// ForkWriters says where ReceiveFile writes each fork of a file. A nil writer discards its fork.
+// ForkWriters directs the output of [ReceiveFile] and [ReceiveLargeFile].
+// A nil writer discards its fork.
 // To count progress, wrap Data and Rsrc in a writer that counts.
 type ForkWriters struct {
 	Data io.Writer // The data fork: the file's contents
@@ -21,7 +22,8 @@ func ReceiveFile(r io.Reader, w ForkWriters) error {
 	return receiveFile(r, w, false, -1)
 }
 
-// ReceiveLargeFile streams one negotiated flattened object. wireSize is its
+// ReceiveLargeFile streams one flattened object after both peers have
+// negotiated [CapabilityLargeFiles]. wireSize is its
 // exact handshake length, or -1 for an item inside a folder, where the four
 // byte size is advisory and the fork headers alone delimit the object.
 func ReceiveLargeFile(r io.Reader, w ForkWriters, wireSize int64) error {

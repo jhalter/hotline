@@ -16,7 +16,7 @@ import "github.com/jhalter/hotline"
 | Package | Contents |
 |---|---|
 | `hotline` | Transactions and fields, the session handshake, file transfer framing (transfer headers, flattened file objects, folder item headers, resume data), threaded news structures, tracker listings and registration, and a client. |
-| `hotlinetest` | Reference implementations of the server side of folder transfers, for testing clients without a full server, in the spirit of `net/http/httptest`. |
+| `hotlinetest` | Reference implementations of the server side of login and folder transfers, for testing clients without a full server, in the spirit of `net/http/httptest`. |
 
 The `hotline` package depends only on the standard library. It contains no server policy:
 accounts, permissions, file storage, the checks a server applies to client-supplied file paths, and
@@ -125,13 +125,13 @@ above, it prints `hello`.
 ```go
 func main() {
 	ctx := context.Background()
-	c, err := hotline.Dial(ctx, "localhost:5500", hotline.Config{Login: hotline.GuestAccount, Username: "guest"})
+	c, err := hotline.Dial(ctx, "localhost:5500", hotline.Config{Login: hotline.GuestAccount, Username: "guest", IconID: 1})
 	if err != nil {
 		log.Fatal(err) // a refused login is a *hotline.ReplyError
 	}
 	defer c.Close()
 
-	c.HandleFunc(hotline.TranChatMsg, func(ctx context.Context, c *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
+	c.HandleFunc(hotline.TranChatMsg, func(_ context.Context, _ *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
 		fmt.Println(string(t.Field(hotline.FieldData).Data))
 		return nil, nil
 	})
@@ -142,12 +142,16 @@ func main() {
 }
 ```
 
-A `Client` is one logged-in connection. `Dial` connects and logs in; `NewClient` does the same on
-a connection you already have, such as a TLS one. `Serve` reads from the server: `Do` sends a
-request and waits for its reply, and other transactions go to the handlers registered with
-`HandleFunc`. Requests
-get IDs counting up from 1. The client sends no keepalives of its own. Wire types implement
-`encoding.BinaryMarshaler` and `encoding.BinaryUnmarshaler`.
+A `Client` represents one logged-in connection. `Dial` connects and logs in.
+Use `NewClient` to log in over an existing connection, such as TLS. The example
+supplies a username and a nonzero icon ID so Hotline Server 1.9.1 admits the
+user immediately after a successful login.
+
+Run `Serve` to read incoming transactions. `Do` waits for a matching reply,
+so call it from a separate goroutine. Register handlers with `HandleFunc`
+to receive server events and replies to requests sent with `Send`.
+Login uses request ID 1. Subsequent requests get increasing IDs.
+The client sends no keepalives of its own.
 
 `hotlinetest.ServeLogin` plays a server's side of the login, for testing clients over a
 `net.Pipe`.

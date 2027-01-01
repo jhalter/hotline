@@ -25,9 +25,11 @@ func TestTransaction_Field(t *testing.T) {
 	require.NotNil(t, missing)
 	assert.Empty(t, missing.Data)
 
-	// The result is a copy: changing it leaves the transaction alone.
-	tran.Field(FieldData).Type = FieldUserName
+	f := tran.Field(FieldData)
+	f.Type = FieldUserName
 	assert.Equal(t, FieldData, tran.Fields[1].Type)
+	f.Data[0] = 'c'
+	assert.Equal(t, []byte("c"), tran.Fields[1].Data)
 }
 
 func TestTransaction_MarshalBinaryDerivesSizes(t *testing.T) {

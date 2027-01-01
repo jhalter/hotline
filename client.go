@@ -21,15 +21,14 @@ type Config struct {
 	// Capabilities offers optional extensions. Zero leaves the login unchanged.
 	Capabilities Capabilities
 
-	// Login and Password are the account's credentials. Use GuestAccount and an empty password
+	// Login and Password are the account's credentials. Use [GuestAccount] and an empty password
 	// to log in as a guest.
 	Login    string
 	Password string
 
-	// Username and IconID are how the user appears to others. With both, the client logs in as
-	// clients before 1.5 do, and the server lets the user in at once. Without a Username, it logs
-	// in as later clients do: the login leaves out both, and the client gives them in TranAgreed,
-	// or in TranSetClientUserInfo to a server from before 1.5. See NewClient.
+	// Username and IconID control how the user appears to others. An empty
+	// Username omits both fields from the login. See [NewClient] for the
+	// agreement exchange that follows.
 	Username string
 	IconID   uint16
 
@@ -37,11 +36,11 @@ type Config struct {
 	Logger *slog.Logger
 }
 
-// Client is a logged-in session with a Hotline server, made by Dial or NewClient. It is safe for
-// concurrent use. A client lasts as long as its connection: once closed, it cannot be reused.
+// Client is a logged-in session created by [Dial] or [NewClient]. It is safe
+// for concurrent use. A closed client cannot be reused.
 //
-// Nothing is read from the server until Serve runs. Register handlers with HandleFunc before
-// calling Serve: transactions the server sent during login are dispatched when Serve starts.
+// Register handlers with [Client.HandleFunc] before calling [Client.Serve].
+// Serve dispatches any transactions received during login before reading more.
 type Client struct {
 	conn         net.Conn
 	r            *bufio.Reader        // reads conn; used only by NewClient and then Serve
@@ -73,7 +72,7 @@ const maxEarlyTransactions = 16
 // Mac sends. A login without a version looks like that of a 1.2.3 client.
 const loginVersion = 190
 
-// Dial connects to the server at address, a host and port, and logs in as NewClient does. If
+// Dial connects to the server at address, a host and port, and logs in as [NewClient] does. If
 // it fails, it closes the connection it opened.
 func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 	var d net.Dialer
@@ -89,26 +88,25 @@ func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// NewClient performs the session handshake on conn, logs in with cfg and waits for the server's
-// reply to the login, which LoginReply returns. Use it for a connection that needs more than
-// Dial gives, such as TLS or a wrapper of your own.
+// NewClient performs the handshake on conn, logs in with cfg and waits for
+// the server's reply. Use [Client.LoginReply] to inspect the reply. Use
+// [Dial] to open a plain TCP connection and log in in one step.
 //
-// The login gives the client's version as 190, that of Hotline 1.9. What comes next depends on
-// cfg, as Hotline Server 1.9.1 takes the user's name in one of two ways:
+// The client reports version 190 (Hotline 1.9). Hotline Server 1.9.1 chooses
+// the next step based on the name and icon in the login.
 //
-//   - With a Username and an IconID other than 0, the user is in once the server accepts the
-//     login. The server still sends TranShowAgreement, but refuses TranAgreed as an unknown
-//     transaction.
-//   - Without either, the server sends TranShowAgreement and waits for TranAgreed, which gives
-//     the user's name, icon and options. It closes the connection if anything else is sent first.
+//   - With a nonempty Username and a nonzero IconID, the server admits the
+//     user immediately. It still sends [TranShowAgreement] but rejects [TranAgreed].
+//   - Otherwise, the server sends [TranShowAgreement] and waits for [TranAgreed]
+//     with the user's name, icon and options. Sending anything else first
+//     closes the connection.
 //
-// A server from before 1.5, whose reply to the login has no version or one below 150, does not
-// know TranAgreed: if cfg has no Username, send it TranSetClientUserInfo instead.
+// Servers before 1.5 report a version below 150 or omit it. If cfg has no
+// Username, send [TranSetClientUserInfo] to those servers instead of TranAgreed.
 //
-// If the server refuses the login, NewClient returns its reply's error, a *ReplyError. ctx bounds
-// the handshake and login: its deadline applies to conn while they run, and if ctx ends first,
-// NewClient closes conn and returns the context's error. After other errors, closing conn is
-// left to the caller.
+// A refused login returns a *[ReplyError]. The context bounds the handshake
+// and login. If ctx ends first, NewClient closes conn and returns the context's
+// error. On other errors the caller is responsible for closing conn.
 func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) {
 	logger := cfg.Logger
 	if logger == nil {
@@ -209,8 +207,9 @@ func (c *Client) RemoteAddr() net.Addr {
 	return c.conn.RemoteAddr()
 }
 
-// Close closes the connection. Afterwards Send and Do return ErrClosed, and Serve returns.
-// Closing a closed client does nothing.
+// Close closes the connection and unblocks [Client.Serve]. Subsequent calls
+// to [Client.Send] and [Client.Do] return [ErrClosed]. Closing a closed client
+// does nothing.
 func (c *Client) Close() error {
 	c.mu.Lock()
 	if c.closed {

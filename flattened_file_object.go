@@ -87,7 +87,8 @@ func (f *InfoFork) FriendlyCreator() string {
 	return string(f.CreatorSignature)
 }
 
-// SetComment sets the file comment, returning an error if it is longer than 65535 bytes.
+// SetComment stores comment without copying it. It returns an error if the
+// comment exceeds 65,535 bytes.
 func (f *InfoFork) SetComment(comment []byte) error {
 	if len(comment) > math.MaxUint16 {
 		return fmt.Errorf("file comment too long: %d bytes, maximum is %d", len(comment), math.MaxUint16)
@@ -258,7 +259,8 @@ func (ffo FlattenedFileObject) MarshalBinary() ([]byte, error) {
 }
 
 // ReadFrom decodes a flattened file object from r, reading up to and including the data fork
-// header. It leaves the fork data in r for the caller to copy.
+// header. It leaves the fork data in r for the caller to copy. Use [ReceiveFile]
+// to read the header and stream the forks in one call.
 //
 // Like the servers clients were written against, ReadFrom reads the headers by position and does
 // not check their labels (the format, the fork types and the compression types), which some

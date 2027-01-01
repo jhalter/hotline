@@ -53,7 +53,7 @@ func ExampleAcceptHandshake() {
 func ExampleDial() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, err := hotline.Dial(ctx, "localhost:5500", hotline.Config{Login: hotline.GuestAccount, Username: "guest"})
+	c, err := hotline.Dial(ctx, "localhost:5500", hotline.Config{Login: hotline.GuestAccount, Username: "guest", IconID: 1})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func ExampleDial() {
 // Do sends a request and waits for its reply.
 func ExampleClient_Do() {
 	ctx := context.Background()
-	c, err := hotline.Dial(ctx, "localhost:5500", hotline.Config{Login: hotline.GuestAccount})
+	c, err := hotline.Dial(ctx, "localhost:5500", hotline.Config{Login: hotline.GuestAccount, Username: "guest", IconID: 1})
 	if err != nil {
 		log.Fatal(err)
 	}

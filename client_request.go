@@ -9,28 +9,31 @@ import (
 	"time"
 )
 
-// ErrTooManyPending is returned by Send and Do when MaxPending requests already await a reply.
-// A request is sent again once replies have come for others.
+// ErrTooManyPending means [MaxPending] requests already await replies.
+// The caller can retry after another request completes.
 var ErrTooManyPending = errors.New("hotline: too many requests await a reply")
 
-// MaxPending is how many requests may await a reply at once: requests sent with Send whose type
-// has a handler, and Do calls waiting for their replies. Past it, Send and Do return
-// ErrTooManyPending.
+// MaxPending limits the combined number of [Client.Do] calls waiting for
+// replies and [Client.Send] requests with registered reply handlers.
 const MaxPending = 4096
 
-// Send writes t to the server. A request with ID 0 is given the next ID. If a handler is
-// registered for t's type when Send is called, the request's reply is later dispatched to it;
-// otherwise the reply is dropped, so a request that gets no reply, such as TranChatSend, leaves
-// nothing behind. Send returns ErrIDUsed, sending nothing, for a request whose ID may have been
-// used before (see NextID), and ErrTooManyPending if its reply is to be dispatched and MaxPending
-// requests already await theirs.
+// Send writes t to the server. A request with ID 0 gets the next ID.
+// If a handler is registered for its type when the request is sent,
+// [Client.Serve] dispatches the reply to the current handler for that type.
+// Otherwise the client drops the reply without reserving a pending slot.
 //
-// ctx bounds the wait for any write under way and the write itself. If the connection refuses
-// ctx's deadline, Send returns the error without writing. If ctx ends before any of t is
-// written, Send returns the context's error and the client stays open unless the connection
-// fails to interrupt the write or clear the deadline. Either failure closes the client, as
-// does a partial write or any other write error. A deadline reset error after a successful
-// write means t was sent.
+// Send returns [ErrIDUsed] for an ID that may have been used before
+// (see [Client.NextID]) and [ErrTooManyPending] if tracking another reply
+// would exceed [MaxPending]. In either case Send writes nothing.
+//
+// The context bounds both the wait for a previous write and the write itself.
+// If the connection refuses the deadline, Send returns the error without writing.
+// Cancellation before any bytes are written leaves the client open if the
+// connection can interrupt the write and clear its deadline.
+//
+// Send closes the client on a partial write, any other write error, or a
+// failure to interrupt the write or clear the deadline. If the write succeeds
+// but clearing the deadline fails, the returned error says t was sent.
 func (c *Client) Send(ctx context.Context, t Transaction) error {
 	tracked := false
 	register := func(t *Transaction) error {
@@ -71,16 +74,16 @@ func (c *Client) outstanding() int {
 	return len(c.pending) + len(c.waiters)
 }
 
-// Do sends the request t and waits for the server's reply, which it returns instead of
-// dispatching it to a handler. A request with ID 0 is given the next ID. If the reply is an
-// error, Do returns the reply and its error, a *ReplyError.
+// Do sends t and waits for the matching reply. It returns the reply directly,
+// bypassing registered handlers. If the server rejects the request, Do returns
+// both the reply and a *[ReplyError].
 //
-// The reply is read by Serve, so Do waits until ctx ends unless Serve is running, and must not
-// be called from a handler, which Serve waits for before reading on. If ctx ends or
-// the client closes first, Do returns the context's error or ErrClosed, unless the reply has
-// already arrived; a reply that arrives later is dropped. Do returns ErrIDUsed, sending nothing,
-// for an ID that may have been used before (see NextID), and ErrTooManyPending if MaxPending
-// requests await a reply. ctx bounds the write as it does for Send.
+// [Client.Serve] must be running to read the reply. Calling Do synchronously
+// from a [ClientHandler] prevents Serve from reading it.
+//
+// If ctx ends or the client closes, Do returns the context's error or [ErrClosed]
+// unless the reply has already arrived. Later replies are dropped. The same
+// write deadlines, ID rules and pending request limit apply as for [Client.Send].
 func (c *Client) Do(ctx context.Context, t Transaction) (*Transaction, error) {
 	if t.IsReply {
 		return nil, errors.New("hotline: Do sends requests, not replies")

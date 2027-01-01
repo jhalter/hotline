@@ -27,13 +27,15 @@ const (
 	SearchDeclined          uint16 = 5
 )
 
-// FileSearchError preserves the server's header code and display text.
-// Use Reason to decide whether to retry. Missing or unknown reasons mean SearchFailed.
+// FileSearchError wraps a [ReplyError] with the server's search failure reason.
+// Missing or unknown reasons map to [SearchFailed]. Only [SearchBusy] suggests
+// retrying the same request later.
 type FileSearchError struct {
 	*ReplyError
 	Reason uint16
 }
 
+// Unwrap returns the server's [ReplyError].
 func (e *FileSearchError) Unwrap() error { return e.ReplyError }
 
 // SearchErrorField encodes a reason alongside FieldError in a failed reply.
@@ -93,6 +95,9 @@ func (h FileSearchHit) Size() uint64 {
 	return uint64(h.Item.Size)
 }
 
+// FileSearchResults holds the matches returned by [Client.SearchFiles].
+// If Incomplete is true, the hits are usable but other matches may exist.
+// Narrow the query or scope to a subfolder for more specific results.
 type FileSearchResults struct {
 	Hits       []FileSearchHit
 	Incomplete bool
@@ -114,7 +119,7 @@ func validateSearchPath(path FilePath) error {
 	return nil
 }
 
-// Transaction constructs a request for use with Send or Do.
+// Transaction constructs a request for [Client.Send] or [Client.Do].
 func (s FileSearch) Transaction() (Transaction, error) {
 	if err := s.validate(); err != nil {
 		return Transaction{}, err
@@ -325,8 +330,10 @@ func ParseFileSearchResultsWithCapabilities(t *Transaction, caps Capabilities) (
 	return r, nil
 }
 
-// SearchFiles requires an agreed session and a running Serve loop, like Do.
-// A server refusal returns a *FileSearchError wrapping the original *ReplyError.
+// SearchFiles searches for files and folders under s.Path. It requires
+// [CapabilityFileSearch], a completed agreement exchange if required by the
+// server, and a running [Client.Serve] loop. A server refusal returns a
+// *[FileSearchError] wrapping a *[ReplyError].
 func (c *Client) SearchFiles(ctx context.Context, s FileSearch) (FileSearchResults, error) {
 	if !c.capabilities.Has(CapabilityFileSearch) {
 		return FileSearchResults{}, errors.New("file search was not negotiated")

@@ -53,7 +53,8 @@ func (h *ForkHeader) SetLargeSize(size uint64) {
 	h.DataSize = uint32(size)
 }
 
-// LargeSize reads a fork length only when the Large File extension is active.
+// LargeSize returns the combined 64-bit fork length. Use it only after
+// negotiating [CapabilityLargeFiles].
 func (h ForkHeader) LargeSize() uint64 {
 	return uint64(h.CompressionType)<<32 | uint64(h.DataSize)
 }
