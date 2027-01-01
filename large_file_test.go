@@ -19,8 +19,8 @@ func TestCapabilities(t *testing.T) {
 		require.Equal(t, tc.bits, hotline.ParseCapabilities(tc.wire))
 	}
 	require.Zero(t, hotline.ParseCapabilities(nil))
-	require.Equal(t, hotline.LargeFiles, hotline.ParseCapabilities([]byte{1}))
-	require.Equal(t, hotline.LargeFiles, hotline.ParseCapabilities([]byte{255, 0, 0, 0, 0, 0, 0, 0, 1}))
+	require.Equal(t, hotline.CapabilityLargeFiles, hotline.ParseCapabilities([]byte{1}))
+	require.Equal(t, hotline.CapabilityLargeFiles, hotline.ParseCapabilities([]byte{255, 0, 0, 0, 0, 0, 0, 0, 1}))
 }
 
 func TestLoginNegotiatesOnlyOfferedCapabilities(t *testing.T) {

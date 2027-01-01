@@ -25,8 +25,8 @@ the session engine belong to the server built on it.
 ## Large transfers
 
 To offer the [Large File extension](https://github.com/fogWraith/Hotline/blob/8c46c7ae48b802a79366255b19fecd63dcfe6ea5/Docs/Protocol/Capabilities-Large-File.md),
-set `Config.Capabilities` to `hotline.LargeFiles`. Check
-`client.Capabilities() & hotline.LargeFiles != 0` after login. Only then use the
+set `Config.Capabilities` to `hotline.CapabilityLargeFiles`. Check
+`client.Capabilities().Has(hotline.CapabilityLargeFiles)` after login. Only then use the
 64-bit companion fields, `LargeDownloadHeader`, `LargeUploadHeader` and `ForkHeader.LargeSize`.
 Use `ReceiveLargeFile` to receive a negotiated flattened object and `UploadDigest`
 to check a partial data fork before resuming.
@@ -36,7 +36,7 @@ classic 32-bit semantics. The zero configuration sends the classic login.
 ## File search
 
 To offer the [File Search draft](https://github.com/fogWraith/Hotline/pull/11), add `hotline.CapabilityFileSearch` to
-`Config.Capabilities` before login. Combine it with `hotline.LargeFiles` to include files
+`Config.Capabilities` before login. Combine it with `hotline.CapabilityLargeFiles` to include files
 of 4 GiB or more. Once `Serve` is running and any server agreement is complete, check the
 negotiated capabilities before searching.
 

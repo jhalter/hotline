@@ -13,10 +13,9 @@ import (
 
 // Identifiers reserved for the File Search draft.
 const (
-	CapabilityFileSearch  Capabilities = 1 << 21
-	TranSearchFiles       TranType     = 1030
-	FieldFileSearchResult FieldType    = 0x0430
-	FieldFileSearchError  FieldType    = 0x0431
+	TranSearchFiles       TranType  = 1030
+	FieldFileSearchResult FieldType = 0x0430
+	FieldFileSearchError  FieldType = 0x0431
 )
 
 // Reasons carried by FieldFileSearchError on a failed Search Files reply.
@@ -68,13 +67,6 @@ func parseSearchError(t *Transaction) error {
 		return errors.New("missing search error message")
 	}
 	return &FileSearchError{ReplyError: &ReplyError{Code: t.ErrorCode, Text: string(t.Field(FieldError).Data)}, Reason: reason}
-}
-
-func (m Capabilities) Has(bits Capabilities) bool { return m&bits == bits }
-
-// LoginCapabilities follows the ordinary last-field rule for Login.
-func LoginCapabilities(t *Transaction) Capabilities {
-	return ParseCapabilities(t.Field(FieldCapabilities).Data)
 }
 
 // FileSearch uses the same text encoding as folder listings. An empty path
@@ -320,7 +312,7 @@ func ParseFileSearchResultsWithCapabilities(t *Transaction, caps Capabilities) (
 			if len(f.Data) > math.MaxUint16 {
 				return FileSearchResults{}, errors.New("search result too large")
 			}
-			h, err := parseSearchHit(f.Data, caps.Has(LargeFiles))
+			h, err := parseSearchHit(f.Data, caps.Has(CapabilityLargeFiles))
 			if err != nil {
 				return FileSearchResults{}, fmt.Errorf("search hit %d: %w", len(r.Hits), err)
 			}

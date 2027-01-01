@@ -49,8 +49,8 @@ func TestCapabilityLogin(t *testing.T) {
 	for _, b := range [][]byte{{4}, {0, 0, 4}, {255, 0, 0, 0, 0, 0, 0, 0, 4}} {
 		l := hotline.NewTransaction(hotline.TranLogin, hotline.NewField(hotline.FieldCapabilities, b))
 		require.Equal(t, hotline.Capabilities(4), hotline.LoginCapabilities(&l))
-		l.Fields = append(l.Fields, hotline.LargeFiles.Field())
-		require.Equal(t, hotline.LargeFiles, hotline.LoginCapabilities(&l))
+		l.Fields = append(l.Fields, hotline.CapabilityLargeFiles.Field())
+		require.Equal(t, hotline.CapabilityLargeFiles, hotline.LoginCapabilities(&l))
 	}
 }
 
@@ -101,7 +101,7 @@ func TestSearchVectors(t *testing.T) {
 	require.NoError(t, err)
 	r := hotline.Transaction{ID: 42, IsReply: true, Fields: []hotline.Field{hotline.SearchStatus(false), f}}
 	require.NoError(t, parsed.UnmarshalBinary(check("large", r)))
-	hits, err := hotline.ParseFileSearchResultsWithCapabilities(&parsed, hotline.LargeFiles)
+	hits, err := hotline.ParseFileSearchResultsWithCapabilities(&parsed, hotline.CapabilityLargeFiles)
 	require.NoError(t, err)
 	require.Len(t, hits.Hits, 1)
 	require.Equal(t, size, hits.Hits[0].Size())
@@ -190,7 +190,7 @@ func TestSearchResultBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	options := hotline.NewField(hotline.FieldOptions, []byte{1, 0, 0, 1})
 	decode := func(fs ...hotline.Field) (hotline.FileSearchResults, error) {
-		return hotline.ParseFileSearchResultsWithCapabilities(&hotline.Transaction{Fields: append([]hotline.Field{options}, fs...)}, hotline.LargeFiles)
+		return hotline.ParseFileSearchResultsWithCapabilities(&hotline.Transaction{Fields: append([]hotline.Field{options}, fs...)}, hotline.CapabilityLargeFiles)
 	}
 	r, err := decode(a, hotline.NewField(60000, []byte{2}), b, dir)
 	require.NoError(t, err)

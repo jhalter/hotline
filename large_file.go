@@ -8,39 +8,12 @@ import (
 
 // Fields from the community Large File extension (fogWraith/Hotline).
 const (
-	FieldCapabilities      FieldType = 0x01f0
 	FieldPartialDigest     FieldType = 0x01fa
 	FieldFileSize64        FieldType = 0x01f1
 	FieldOffset64          FieldType = 0x01f2
 	FieldTransferSize64    FieldType = 0x01f3
 	FieldFolderItemCount64 FieldType = 0x01f4
 )
-
-// Capabilities is the unsigned integer exchanged at login. Bit 0 is the low bit.
-type Capabilities uint64
-
-const LargeFiles Capabilities = 1 << 0
-
-// ParseCapabilities accepts any width, keeping the low 64 bits. A missing field is zero.
-func ParseCapabilities(b []byte) Capabilities {
-	var c Capabilities
-	for _, v := range b[max(0, len(b)-8):] {
-		c = c<<8 | Capabilities(v)
-	}
-	return c
-}
-
-// Field uses the narrowest of 2, 4 and 8 bytes that holds the advertised bits.
-func (c Capabilities) Field() Field {
-	switch {
-	case c <= math.MaxUint16:
-		return NewField(FieldCapabilities, binary.BigEndian.AppendUint16(nil, uint16(c)))
-	case c <= math.MaxUint32:
-		return NewField(FieldCapabilities, binary.BigEndian.AppendUint32(nil, uint32(c)))
-	default:
-		return NewSizeField(FieldCapabilities, uint64(c))
-	}
-}
 
 // NewSizeField encodes a 64-bit size, count or offset companion field.
 func NewSizeField(id FieldType, n uint64) Field {
